@@ -231,6 +231,8 @@ export interface PunchRecord {
   id: string;
   deviceId: string;
   devicePin: string;
+  // The name saved on the device for this PIN; null if it never reported one.
+  personName: string | null;
   punchTime: string;
   punchTimeUtc: string | null;
   status: number;

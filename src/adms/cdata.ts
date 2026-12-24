@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db/client";
 import { deviceLogger } from "../logger";
 import { resolveDevice, sendRejected, sendUnclaimed, touchDevice } from "./deviceLookup";
+import { saveDeviceUsers } from "./deviceUsers";
 import { parseAttlogBody } from "./parsers/attlog";
 import { logDeviceRawData } from "./rawLog";
 import { computeTimeZoneOptionValue, zonedWallClockToUtc } from "./timezone";
@@ -242,6 +243,7 @@ export async function handleCdataPost(req: Request, res: Response) {
         result = { stored: false };
       }
     }
+    if (result.stored) await saveDeviceUsers(device.id, body);
   }
 
   if (!result.stored) {

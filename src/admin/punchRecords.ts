@@ -63,10 +63,11 @@ function serializeRecord<
     webhookHeld: boolean;
     device: DeviceWebhookInfo & { id: string; serialNumber: string; label: string | null; companyId: string };
   }
->(record: T, maxAttempts: number) {
+>(record: T, maxAttempts: number, personName: string | null) {
   const { device, ...rest } = record;
   return {
     ...rest,
+    personName,
     webhookStatus: computeStatus(record, device, maxAttempts),
     // Drives whether "Retry now" is clickable in the admin panel - retrying
     // is a genuine dead end (queued but never claimed by the worker) with
@@ -110,6 +111,31 @@ export function statusCondition(status: WebhookStatus | undefined, maxAttempts: 
   return {};
 }
 
+// Looks up the name each punch's device has for its PIN (see
+// src/adms/deviceUsers.ts). Null when the device never reported one.
+async function personNameLookup(records: { deviceId: string; devicePin: string }[]) {
+  const users = await prisma.deviceUser.findMany({
+    where: {
+      deviceId: { in: Array.from(new Set(records.map((r) => r.deviceId))) },
+      pin: { in: Array.from(new Set(records.map((r) => r.devicePin))) },
+    },
+    select: { deviceId: true, pin: true, name: true },
+  });
+  const names = new Map(users.map((u) => [`${u.deviceId}:${u.pin}`, u.name]));
+  return (r: { deviceId: string; devicePin: string }) => names.get(`${r.deviceId}:${r.devicePin}`) ?? null;
+}
+
+// Search conditions matching punches by the person's name, one per device.
+async function personNameConditions(search: string, companyId?: string): Promise<Prisma.PunchRecordWhereInput[]> {
+  const users = await prisma.deviceUser.findMany({
+    where: { name: { contains: search, mode: "insensitive" }, ...(companyId ? { device: { companyId } } : {}) },
+    select: { deviceId: true, pin: true },
+  });
+  const pinsByDevice = new Map<string, string[]>();
+  for (const u of users) pinsByDevice.set(u.deviceId, [...(pinsByDevice.get(u.deviceId) ?? []), u.pin]);
+  return Array.from(pinsByDevice, ([deviceId, pins]) => ({ deviceId, devicePin: { in: pins } }));
+}
+
 const listQuerySchema = z.object({
   companyId: z.string().optional(),
   deviceId: z.string().optional(),
@@ -151,7 +177,12 @@ async function buildScopedWhere(req: import("express").Request, extra: Prisma.Pu
     (t) => ({ device: { serialNumber: t } }),
     (t) => ({ device: { label: t } }),
   ]);
-  if (searchCondition) conditions.push(searchCondition);
+  if (searchCondition && parsed.data.search) {
+    searchCondition.OR.push(
+      ...(await personNameConditions(parsed.data.search, scope.all ? undefined : scope.companyId))
+    );
+    conditions.push(searchCondition);
+  }
   if (!scope.all) conditions.push({ device: { companyId: scope.companyId } });
   if (parsed.data.deviceId) conditions.push({ deviceId: parsed.data.deviceId });
   if (parsed.data.from || parsed.data.to) {
@@ -193,7 +224,13 @@ punchRecordsRouter.get("/", async (req, res) => {
     prisma.punchRecord.count({ where }),
   ]);
 
-  res.json({ records: records.map((r) => serializeRecord(r, settings.webhookMaxAttempts)), total, page, pageSize });
+  const nameOf = await personNameLookup(records);
+  res.json({
+    records: records.map((r) => serializeRecord(r, settings.webhookMaxAttempts, nameOf(r))),
+    total,
+    page,
+    pageSize,
+  });
 });
 
 // Dedicated failed-webhooks view: retries exhausted OR most recent attempt errored.
@@ -226,7 +263,13 @@ punchRecordsRouter.get("/failed", async (req, res) => {
     prisma.punchRecord.count({ where }),
   ]);
 
-  res.json({ records: records.map((r) => serializeRecord(r, settings.webhookMaxAttempts)), total, page, pageSize });
+  const nameOf = await personNameLookup(records);
+  res.json({
+    records: records.map((r) => serializeRecord(r, settings.webhookMaxAttempts, nameOf(r))),
+    total,
+    page,
+    pageSize,
+  });
 });
 
 async function assertVisible(req: import("express").Request, punchRecordId: string) {
@@ -273,7 +316,14 @@ punchRecordsRouter.get("/:id/deliveries", async (req, res) => {
     getOrCreatePlatformSettings(prisma),
   ]);
 
-  res.json({ punchRecord: serializeRecord(record, settings.webhookMaxAttempts), deliveries, total, page, pageSize });
+  const nameOf = await personNameLookup([record]);
+  res.json({
+    punchRecord: serializeRecord(record, settings.webhookMaxAttempts, nameOf(record)),
+    deliveries,
+    total,
+    page,
+    pageSize,
+  });
 });
 
 // Queues a punch record for the worker's next poll: nextAttemptAt = now(),

@@ -12,6 +12,21 @@ backward-compatible features, PATCH for backward-compatible fixes.
 > **2.3.0** onward, every change that lands gets its own version bump and
 > its own entry here, in the same commit as the change itself.
 
+## [2.24.0] - 2026-12-24
+
+### Added
+
+- **Names in Punch Records.** Punch Records and Failed Webhooks have a
+  **Name** column next to the PIN, and the search box finds people by name.
+  A punch only carries the PIN, so the name comes from the user records the
+  device uploads (`OPERLOG` / `USERINFO`), which used to be kept as raw data
+  only. Only the PIN and name are taken from them, never the device password
+  or card number. Names are stored per device in the new `device_users`
+  table and are not removed by data retention.
+- To load the names of people already on a device, open Devices > Commands
+  and send `DATA QUERY USERINFO`. Later additions and renames arrive on
+  their own. People with no name on the device show as "—".
+
 ## [2.23.1] - 2026-11-26
 
 ### Fixed

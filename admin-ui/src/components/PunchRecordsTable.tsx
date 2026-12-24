@@ -99,6 +99,13 @@ export default function PunchRecordsTable({ mode }: { mode: "all" | "failed" }) 
 
   const columns: Column<PunchRecord>[] = [
     { key: "devicePin", header: "PIN", sortable: true, render: (r) => r.devicePin },
+    {
+      key: "personName",
+      header: "Name",
+      title:
+        "The name saved on the device for this PIN. To load names, open Devices > Commands and send DATA QUERY USERINFO.",
+      render: (r) => r.personName ?? "—",
+    },
     { key: "device", header: "Device", sortable: true, render: (r) => r.device?.label ?? r.device?.serialNumber },
     {
       key: "punchTime",
@@ -219,7 +226,7 @@ export default function PunchRecordsTable({ mode }: { mode: "all" | "failed" }) 
           emptyMessage="No punch records found."
           searchValue={table.searchInput}
           onSearchChange={table.setSearchInput}
-          searchPlaceholder="Search PIN or device…"
+          searchPlaceholder="Search PIN, name or device…"
           selection={showCheckboxColumn ? { selected, toggle, toggleAll } : undefined}
         />
       </div>

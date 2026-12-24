@@ -434,6 +434,17 @@ rejected. Each sortable column is backed by a database index (migration
 `20261017120000_datatable_sort_indexes`); when adding a sortable column, add its
 index in the same change - see `src/utils/datatable.ts`.
 
+### Names
+
+A punch only carries the PIN. The **Name** column in Punch Records and Failed
+Webhooks shows what the device itself has saved for that PIN, taken from the
+user records it uploads to `/iclock/cdata` (`USER PIN=…⇥Name=…` lines in
+`OPERLOG`, or `PIN=…⇥Name=…` lines in `USERINFO`). Only the PIN and name are
+stored (`device_users`, one row per device and PIN) — never the device password
+or card number on the same line. To load the people already on a device, send
+`DATA QUERY USERINFO` from Devices → Commands. If a PIN is given to someone
+else, their name shows on that PIN's older punches too.
+
 ### Deleting records
 
 Punch Records, Failed Webhooks, Raw Data Dump, and Raw Request Log all
@@ -452,7 +463,7 @@ platform-wide (one value, applies across every company). Default:
 **30 days**. In scope: punch/attendance records (and their cascaded
 webhook delivery history), Raw Data Dump entries, Raw Request Log
 entries, Unregistered Devices ping history, and device command history.
-Companies, devices, and admin accounts are never touched, regardless of
+Companies, devices, names, and admin accounts are never touched, regardless of
 age, with one exception: a public signup still unverified after 48 hours
 (every admin unverified, no devices) is deleted whole.
 

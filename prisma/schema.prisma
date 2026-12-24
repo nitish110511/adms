@@ -132,6 +132,7 @@ model Device {
   punchRecords   PunchRecord[]
   commands       DeviceCommand[]
   rawLogs        DeviceRawLog[]
+  users          DeviceUser[]
 
   @@index([companyId])
   // Datatable sort columns on the Devices page (serialNumber is already
@@ -193,6 +194,24 @@ model PunchRecord {
   @@index([devicePin])
   @@index([webhookAttempts])
   @@map("punch_records")
+}
+
+// The name a device has saved for a PIN, taken from the user records it
+// uploads (see src/adms/deviceUsers.ts). Per device, because the same PIN can
+// be a different person on another device. Not a relation from PunchRecord:
+// a punch routinely arrives for a PIN whose name was never reported. Kept
+// until the device is deleted - the retention sweep leaves it alone.
+model DeviceUser {
+  id        String   @id @default(cuid())
+  deviceId  String
+  device    Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  pin       String
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([deviceId, pin])
+  @@map("device_users")
 }
 
 model WebhookDelivery {
