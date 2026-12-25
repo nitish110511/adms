@@ -497,11 +497,12 @@ person, not a sign-in.
 ### Attendance
 
 The **Attendance** page works out each person's days from their punches every
-time it is opened; nothing is stored, so a late upload or a changed rule shows
-at once. A person is one PIN in one company: the same PIN on two devices of a
-company is the same person. The page always shows one company: a super admin
-opens it at `/admin/companies/<slug>/attendance`, everyone else sees their own.
-The calculation is `src/attendance/calculate.ts`.
+time it is opened, so a late upload or a changed rule shows at once. Only the
+months you lock are stored (see [Locking a month](#locking-a-month)). A person is
+one PIN in one company: the same PIN on two devices of a company is the same
+person. The page always shows one company: a super admin opens it at
+`/admin/companies/<slug>/attendance`, everyone else sees their own. The
+calculation is `src/attendance/calculate.ts`.
 
 - **Which day a punch belongs to.** A day starts 3 hours before the person's
   shift, so the morning punch of a night shift counts for the evening it began.
@@ -518,10 +519,10 @@ The calculation is `src/attendance/calculate.ts`.
 - **Limits.** 366 days, and 300,000 punches, per page or download.
 
 **Shifts & rules** holds a company's shifts, holidays and repeat-punch rule.
-Changes there apply to past days too. **Change shift** on a person's row moves
-that person from a date on and leaves the days before it alone. Until a company
-saves its own rules, the page uses one day shift (07:00 to 17:30, break 13:00
-to 15:00, Sunday off) and says so.
+Changes there apply to past days too, except in locked months. **Change shift** on
+a person's row moves that person from a date on and leaves the days before it
+alone. Until a company saves its own rules, the page uses one day shift (07:00 to
+17:30, break 13:00 to 15:00, Sunday off) and says so.
 
 ### Correcting attendance
 
@@ -554,6 +555,34 @@ It is checked again at that moment, so one that no longer fits (the real punch
 arrived after all) can only be rejected. A manager can withdraw their own request
 until it is decided, and sees the decisions of the last 30 days.
 
+### Locking a month
+
+A new holiday, other shift times or a deleted punch change past months too, also
+those that were already paid. **Lock months** on the Attendance page keeps a month
+as it is. Every person's days are copied to `locked_attendance`, with the name,
+group and level they have at that moment, and from then on the page, its totals
+and its downloads read that month from there (`src/attendance/locked.ts`).
+Company and super admins can lock, one company at a time.
+
+- **When.** From the 2nd of the next month, by the clock of the company's
+  devices: by then the last night shift is over. Requests for the month must be
+  decided first. The dialog shows the month's totals and how many days still have
+  a missing punch before anything is locked.
+- **What it stops.** Corrections and shift changes dated in a locked month are
+  refused. Shift times, holidays and people can still be changed; that applies to
+  the other months.
+- **Late punches.** A device that was offline can send punches for a month that is
+  already locked. They are stored, but the locked figures don't include them, and
+  the page says how many there are. To take them in, unlock the month and lock it
+  again.
+- **Unlocking** needs a reason. The month is then calculated again, with the
+  rules and punches there are at that time. Who locked and unlocked it, and when,
+  is kept in `attendance_lock_events`.
+- **Deleted punches.** If data retention has deleted punches of a month before it
+  is locked, locking asks for confirmation, because those days are incomplete. If
+  they are deleted afterwards, the locked month keeps its attendance. Unlocking
+  would lose it, so that asks for confirmation too.
+
 ### Deleting records
 
 Punch Records, Failed Webhooks, Raw Data Dump, and Raw Request Log all
@@ -572,14 +601,19 @@ platform-wide (one value, applies across every company). Default:
 **30 days**. In scope: punch/attendance records (and their cascaded
 webhook delivery history), Raw Data Dump entries, Raw Request Log
 entries, Unregistered Devices ping history, and device command history.
-Companies, devices, names, shifts, corrections, and admin accounts are never
-touched, regardless of age, with one exception: a public signup still unverified after
-48 hours (every admin unverified, no devices) is deleted whole.
+Companies, devices, names, shifts, corrections, locked months, and admin accounts
+are never touched, regardless of age, with one exception: a public signup still
+unverified after 48 hours (every admin unverified, no devices) is deleted whole.
 
 **Keep punches for** on the same card gives punches their own period. The
-Attendance page is calculated from punches, so it can only go back as far as
-they do; the raw logs grow much faster and rarely need keeping as long. Left
-empty, punches follow the general period.
+Attendance page is calculated from punches, so apart from locked months it can
+only go back as far as they do; the raw logs grow much faster and rarely need
+keeping as long. Left empty, punches follow the general period.
+
+A month can be locked from the 2nd of the next one, so keep punches for 45 days
+or more. With fewer, a month's first punches can be deleted before you lock it,
+and the Attendance page warns about that. How far each company's punches have
+been deleted is noted in `companies.punchesDeletedTo`.
 
 A background sweep in `worker.ts` enforces this once an hour (and once
 immediately on worker startup) — there is no manual trigger and no undo.
@@ -950,7 +984,9 @@ run of `runRetentionSweep()` against real rows - confirms exactly what
 gets deleted past the window and what doesn't, including that Devices/
 Companies/AdminUsers/PendingDevice are never touched). Attendance has its
 rules in `tests/attendance.spec.ts` (night shifts, breaks, missed and repeated
-punches, shift changes) and its API in `tests/attendanceApi.spec.ts`.
+punches, shift changes) and its API in `tests/attendanceApi.spec.ts`. Corrections
+and requests are in `tests/corrections.spec.ts`, locked months in
+`tests/monthLock.spec.ts`.
 
 ### Security test suite (`tests/security/`)
 

@@ -54,7 +54,8 @@ walks through the whole process below.
    your shift times, weekly off and holidays. On the **People** page, give
    everyone a name and a group, or add new people and send them to the device.
    Managers can get their own sign-in under **Admin Users**. Missed punches are
-   corrected by hand on the Attendance page; managers can request it.
+   corrected by hand on the Attendance page; managers can request it. Once wages
+   are paid, **Lock months** keeps the month's figures as they are.
 
 That's it — punches now show up in **Punch Records** and flow to your webhook.
 

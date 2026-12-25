@@ -57,7 +57,9 @@ export default function Devices() {
   }, []);
 
   async function onDelete(id: string) {
-    if (!confirm("Delete this device and all its punch records? This cannot be undone.")) return;
+    const question =
+      "Delete this device and all its punch records? Their attendance is lost too, except in locked months. This cannot be undone.";
+    if (!confirm(question)) return;
     try {
       await api.deleteDevice(id);
       await load();

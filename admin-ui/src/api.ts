@@ -297,6 +297,7 @@ export interface AttendanceDay {
   date: string;
   pin: string;
   name: string | null;
+  groupId: string | null;
   group: string | null;
   level: PersonLevel;
   shift: string;
@@ -368,10 +369,10 @@ export interface AttendanceDayDetail {
   // Punches from start up to end belong to this day.
   start: number;
   end: number;
-  // A punch without a device was added by hand.
-  punches: { time: number; device: string | null; state: "COUNTED" | "REPEATED" | "IGNORED" }[];
+  // No device: added by hand, or the punch record was deleted since.
+  punches: { time: number; byHand: boolean; device: string | null; state: "COUNTED" | "REPEATED" | "IGNORED" }[];
   // Null when the day isn't in the list, e.g. before their first punch.
-  row: Omit<AttendanceDay, "group" | "level" | "waiting"> | null;
+  row: Omit<AttendanceDay, "groupId" | "group" | "level" | "waiting"> | null;
   // Why nothing can be corrected on it, if so.
   closed: string | null;
   history: CorrectionRecord[];
@@ -428,6 +429,41 @@ export interface AttendanceSummary {
   // Requests that wait, whatever the dates.
   waiting: number;
   punchesKeptDays: number;
+  // Punches up to this date were deleted. Null if none ever were.
+  punchesDeletedTo: string | null;
+  // The locked months among the chosen dates.
+  locks: ({ month: string } & MonthLock)[];
+}
+
+export interface MonthLock {
+  by: string;
+  at: string;
+  // Punches that arrived too late to be in its figures.
+  latePunches: number;
+}
+
+// Months are written "2026-12".
+export interface AttendanceMonth {
+  month: string;
+  lock: MonthLock | null;
+  lockableFrom: string;
+  // Whether that day has come.
+  over: boolean;
+  // Oldest first.
+  events: { locked: boolean; by: string; at: string; reason: string | null }[];
+}
+
+// What locking a month would keep, or unlocking it would lose.
+export interface MonthCheck {
+  people: number;
+  days: number;
+  counts: Partial<Record<AttendanceStatus, number>>;
+  // Punches up to this date were deleted before.
+  deletedTo: string | null;
+  // Why it can't be locked.
+  problem: string | null;
+  // For a locked month: days whose punches were deleted since.
+  daysLost: number;
 }
 
 export interface AttendanceShift {
@@ -695,6 +731,15 @@ export const api = {
       approve,
       note,
     }),
+
+  listAttendanceMonths: (companyId: string) =>
+    get<{ months: AttendanceMonth[] }>(`/attendance/months${buildQuery({ companyId })}`),
+  checkAttendanceMonth: (companyId: string, month: string) =>
+    get<{ check: MonthCheck }>(`/attendance/months/${month}${buildQuery({ companyId })}`),
+  lockMonth: (companyId: string, month: string, acceptGaps: boolean) =>
+    post<{ ok: true }>(`/attendance/months/${month}/lock`, { companyId, acceptGaps }),
+  unlockMonth: (companyId: string, month: string, reason: string, acceptLoss: boolean) =>
+    post<{ ok: true }>(`/attendance/months/${month}/unlock`, { companyId, reason, acceptLoss }),
 
   listPeople: (params: { companyId: string; groupId?: string; level?: string } & TableParams) =>
     get<PeopleList>(`/people${buildQuery({ ...params })}`),

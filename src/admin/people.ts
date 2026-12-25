@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../db/client";
 import { isoDate, shiftOn } from "../attendance/calculate";
 import { loadRules, loadShiftChanges } from "../attendance/data";
+import { lockedBecause } from "../attendance/locked";
 import { zonedWallClockNow } from "../adms/timezone";
 import { comparePins, DirectoryDevice, DirectoryPerson, loadDirectory } from "../people/directory";
 import { devicePeople, loadFromDevices, removeFromDevices, sendToDevices, syncStates } from "../people/deviceSync";
@@ -241,6 +242,11 @@ peopleRouter.post("/shift", async (req, res) => {
   const { pins, from, shiftId } = parsed.data;
   const companyId = await oneCompany(req, res, parsed.data.companyId);
   if (!companyId || !(await belongs(res, companyId, { shiftId }))) return;
+  const locked = await lockedBecause(companyId, from);
+  if (locked) {
+    res.status(400).json({ error: locked });
+    return;
+  }
 
   const { people } = await pick(companyId, pins);
   const fromDate = new Date(from);

@@ -1,7 +1,7 @@
 import { AttendanceCorrection, PersonLevel, Prisma } from "@prisma/client";
 import { prisma } from "../db/client";
 import { zonedWallClockNow } from "../adms/timezone";
-import { DirectoryFilter, DirectoryPerson, loadDirectory } from "../people/directory";
+import { comparePins, DirectoryFilter, DirectoryPerson, loadDirectory } from "../people/directory";
 import {
   AttendanceDay,
   attendanceDays,
@@ -13,6 +13,7 @@ import {
   Shift,
   ShiftChange,
 } from "./calculate";
+import { loadLocked, locksBetween, monthOf, monthOfLock, nextMonth } from "./locked";
 
 // Starting values for a company that hasn't saved its own rules yet.
 export const STARTING_SHIFT: Shift = {
@@ -181,14 +182,35 @@ export async function loadPeople({
 }
 
 export interface AttendanceRow extends AttendanceDay {
+  groupId: string | null;
   group: string | null;
   level: PersonLevel;
   // Requests for this day that nobody has decided yet.
   waiting: number;
 }
 
-// Every person's days in the range, ordered by person and then by date.
+// Every person's days in the range, ordered by person and then by date. Days in
+// a locked month are as they were when it was locked.
 export async function loadAttendance(range: AttendanceRange): Promise<AttendanceRow[]> {
+  const { companyId, from, to } = range;
+  const locks = await locksBetween(companyId, from, to);
+  const locked = new Set(locks.map(monthOfLock));
+  let open = false;
+  for (let month = monthOf(from); month <= monthOf(to); month = nextMonth(month)) if (!locked.has(month)) open = true;
+
+  const [stored, calculated] = await Promise.all([
+    loadLocked(range, locks, from, to),
+    open ? calculateAttendance(range, locked) : [],
+  ]);
+  if (stored.length === 0) return calculated;
+  return stored
+    .map((row): AttendanceRow => ({ ...row, waiting: 0 }))
+    .concat(calculated)
+    .sort((a, b) => comparePins(a, b) || (a.date < b.date ? -1 : 1));
+}
+
+// The days outside the locked months, worked out from punches.
+async function calculateAttendance(range: AttendanceRange, locked: Set<string>): Promise<AttendanceRow[]> {
   const { companyId, pins, from, to } = range;
   const [{ rules, people }, requests] = await Promise.all([
     loadPeople(range),
@@ -212,8 +234,10 @@ export async function loadAttendance(range: AttendanceRange): Promise<Attendance
   for (const { known, input, lastSeen } of people) {
     if (lastSeen === null || lastSeen < Date.parse(from) - SEEN_WITHIN) continue;
     for (const day of attendanceDays(input, rules, from, to)) {
+      if (locked.has(monthOf(day.date))) continue;
       rows.push({
         ...day,
+        groupId: known.group?.id ?? null,
         group: known.group?.name ?? null,
         level: known.level,
         waiting: waiting.get(`${known.pin} ${day.date}`) ?? 0,

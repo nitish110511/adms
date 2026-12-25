@@ -1,5 +1,5 @@
 import { Fragment, ReactNode, useRef, useState } from "react";
-import { CalendarClock, Download, List, Pencil } from "lucide-react";
+import { CalendarClock, Download, Eye, List, Pencil } from "lucide-react";
 import { api, AttendanceDay, AttendanceQuery, AttendanceSummary, AttendanceTotals } from "../api";
 import { SortState, useDataTable } from "../hooks/useDataTable";
 import { formatClock } from "../utils/dateFormat";
@@ -154,10 +154,17 @@ export const parseDayId = (id: string) => ({ pin: id.slice(0, -11), date: id.sli
 export function AttendanceDaysTable({
   showGroup,
   onChangeShift,
-  onCorrect,
+  onOpen,
   correctLabel,
+  lockedMonths,
   ...rest
-}: Props & { onCorrect: (day: AttendanceDay) => void; correctLabel: string; selection: Selection }) {
+}: Props & {
+  // To look into a day and correct it. In a locked month, only to look.
+  onOpen: (day: AttendanceDay) => void;
+  correctLabel: string;
+  lockedMonths: string[];
+  selection: Selection;
+}) {
   const columns: Column<AttendanceDay>[] = [
     {
       key: "date",
@@ -240,7 +247,11 @@ export function AttendanceDaysTable({
       cellClassName: "actions-cell",
       render: (d) => (
         <>
-          <IconButton icon={Pencil} label={correctLabel} onClick={() => onCorrect(d)} />
+          {lockedMonths.includes(d.date.slice(0, 7)) ? (
+            <IconButton icon={Eye} label="See this day" onClick={() => onOpen(d)} />
+          ) : (
+            <IconButton icon={Pencil} label={correctLabel} onClick={() => onOpen(d)} />
+          )}
           {onChangeShift && <IconButton icon={CalendarClock} label="Change shift" onClick={() => onChangeShift(d)} />}
         </>
       ),

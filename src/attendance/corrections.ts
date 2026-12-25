@@ -3,6 +3,8 @@ import { prisma } from "../db/client";
 import { DirectoryPerson, loadDirectory } from "../people/directory";
 import { AttendanceStatus, DAY, isoDate, MINUTE, plannedMinutes, SetResult } from "./calculate";
 import { clockText, DayDetail, dayKey, DayRef, loadDays, timeInDay } from "./days";
+import { locksBetween, monthOf, monthText } from "./locked";
+import { oneAtATime } from "./oneAtATime";
 
 // Changes to attendance made by hand. An admin's apply at once. A manager's are
 // requests, which change nothing until an admin approves them.
@@ -25,27 +27,9 @@ export interface Refusal extends DayRef {
 type Tx = Prisma.TransactionClient;
 type Row = Prisma.AttendanceCorrectionCreateManyInput;
 
-// One writer at a time. Otherwise two people, or a double click, could both
-// check a day before either had changed it. The database sees to that between
-// several servers. Within one, they wait here, because a transaction that waits
-// in the database holds a connection the first one may need to finish.
-let last: Promise<unknown> = Promise.resolve();
-function oneAtATime<T>(companyId: string, work: (tx: Tx) => Promise<T>): Promise<T> {
-  const turn = last.then(() =>
-    prisma.$transaction(
-      async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`attendance ${companyId}`}, 0))`;
-        return work(tx);
-      },
-      { maxWait: 10_000, timeout: 60_000 }
-    )
-  );
-  last = turn.catch(() => undefined);
-  return turn;
-}
-
 // Why nothing can be corrected on a day, or null.
 export function closedBecause(day: DayDetail): string | null {
+  if (day.locked) return `${monthText(monthOf(day.date))} is locked`;
   if (!day.shift) return "They aren't tracked on this day";
   if (day.start > day.now) return "This day hasn't started yet";
   return null;
@@ -68,7 +52,7 @@ function cantIgnore(day: DayDetail, time: number): string | null {
   if (day.resultSet) return RESULT_SET;
   const punch = day.punches.find((p) => p.time === time);
   if (!punch) return "That punch isn't part of this day";
-  if (punch.device === null) return "That punch was added by hand. Undo that correction instead";
+  if (punch.byHand) return "That punch was added by hand. Undo that correction instead";
   return punch.state === "COUNTED" ? null : `The punch at ${clockText(time)} is already ignored`;
 }
 
@@ -99,7 +83,7 @@ function plan(
       }
       const problem = cantAdd(day, time);
       if (problem) return problem;
-      day.punches.push({ time, device: null, state: "COUNTED" });
+      day.punches.push({ time, byHand: true, device: null, state: "COUNTED" });
       rows.push({ kind: change.kind, punchTime: new Date(time) });
     }
     return (several && unpaired(day, rows.length)) || rows;
@@ -218,7 +202,7 @@ export async function decideRequests(input: {
           await replaceResult(tx, companyId, request, by);
           day!.resultSet = true;
         } else if (request.kind === "ADD_PUNCH") {
-          day!.punches.push({ time: time!, device: null, state: "COUNTED" });
+          day!.punches.push({ time: time!, byHand: true, device: null, state: "COUNTED" });
         } else {
           day!.punches.find((p) => p.time === time)!.state = "IGNORED";
         }
@@ -238,20 +222,28 @@ export async function decideRequests(input: {
 }
 
 // An admin undoes a correction that applies. A manager withdraws a request of
-// their own that still waits. False if there is no such thing any more.
+// their own that still waits. Null if there is no such thing any more.
 export async function takeBack(input: {
   companyId: string;
   id: string;
   by: string;
   isManager: boolean;
-}): Promise<boolean> {
+}): Promise<{ problem: string | null } | null> {
   const { companyId, id, by, isManager } = input;
   return oneAtATime(companyId, async (tx) => {
-    const { count } = await tx.attendanceCorrection.updateMany({
+    const found = await tx.attendanceCorrection.findFirst({
       where: { id, companyId, ...(isManager ? { status: "PENDING", requestedBy: by } : { status: "APPROVED" }) },
+    });
+    if (!found) return null;
+    const { date } = refOf(found);
+    if (!isManager && (await locksBetween(companyId, date, date)).length > 0) {
+      return { problem: `${monthText(monthOf(date))} is locked` };
+    }
+    await tx.attendanceCorrection.update({
+      where: { id },
       data: { status: isManager ? "WITHDRAWN" : "UNDONE", closedBy: by, closedAt: new Date() },
     });
-    return count > 0;
+    return { problem: null };
   });
 }
 

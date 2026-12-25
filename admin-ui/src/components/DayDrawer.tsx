@@ -111,7 +111,7 @@ export default function DayDrawer({ companyId, person, date: first, isManager, o
               {row?.overtimeMinutes != null && (
                 <span className="cell-note">{formatMinutes(row.overtimeMinutes)} overtime</span>
               )}
-              {day.shift && <span className="cell-note">Shift: {day.shift.name}</span>}
+              {(row || day.shift) && <span className="cell-note">Shift: {row?.shift ?? day.shift!.name}</span>}
             </p>
 
             {day.punches.length > 0 && (
@@ -123,7 +123,7 @@ export default function DayDrawer({ companyId, person, date: first, isManager, o
                       {isNextDay(p.time, date) && <span className="cell-note">next day</span>}
                     </span>
                     <span className="muted">
-                      {[p.device ?? "added by hand", PUNCH_NOTES[p.state]].filter(Boolean).join(", ")}
+                      {[p.byHand ? "added by hand" : p.device, PUNCH_NOTES[p.state]].filter(Boolean).join(", ")}
                     </span>
                   </li>
                 ))}
@@ -154,7 +154,7 @@ export default function DayDrawer({ companyId, person, date: first, isManager, o
                 <ul className="corrections">
                   {[...day.history].reverse().map((c) => (
                     <CorrectionItem key={c.id} correction={c}>
-                      {!isManager && c.status === "APPROVED" && (
+                      {!isManager && !day.closed && c.status === "APPROVED" && (
                         <button
                           type="button"
                           className="btn btn-sm"

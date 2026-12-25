@@ -69,6 +69,11 @@ export const PROTECTED_ENDPOINTS: Endpoint[] = [
   { method: "post", path: "/api/admin/attendance/corrections" },
   { method: "delete", path: `/api/admin/attendance/corrections/${PLACEHOLDER}` },
   { method: "post", path: "/api/admin/attendance/corrections/decide" },
+  // attendanceMonths.ts
+  { method: "get", path: "/api/admin/attendance/months" },
+  { method: "get", path: "/api/admin/attendance/months/2026-12" },
+  { method: "post", path: "/api/admin/attendance/months/2026-12/lock" },
+  { method: "post", path: "/api/admin/attendance/months/2026-12/unlock" },
   // people.ts
   { method: "get", path: "/api/admin/people" },
   { method: "post", path: "/api/admin/people" },

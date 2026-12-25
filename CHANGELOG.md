@@ -12,6 +12,30 @@ backward-compatible features, PATCH for backward-compatible fixes.
 > **2.3.0** onward, every change that lands gets its own version bump and
 > its own entry here, in the same commit as the change itself.
 
+## [2.30.0] - 2026-12-25
+
+### Added
+
+- **Locking a month.** Once a month's attendance is final, for instance when
+  wages are paid, **Lock months** on the Attendance page keeps its figures
+  exactly as they are. Changes to shifts, holidays and people, late punches and
+  deleted ones no longer alter it, and corrections and shift changes dated in it
+  are refused.
+- A month can be locked from the 2nd of the next one, once its requests are
+  decided. The dialog first shows its totals and how many days still have a
+  missing punch.
+- Unlocking needs a reason. Who locked and unlocked a month, and when, is kept.
+- The page says how many punches arrived for a month after it was locked.
+- A notice when punches are kept for fewer than 45 days, because a month's first
+  punches could then be deleted before it is locked.
+
+### Changed
+
+- The notice about deleted punches goes by what was really deleted, not by how
+  long punches are kept now.
+- Deleting a device warns that its attendance is lost too, except in locked
+  months.
+
 ## [2.29.0] - 2026-12-25
 
 ### Added

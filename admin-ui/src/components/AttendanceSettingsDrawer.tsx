@@ -95,8 +95,8 @@ export default function AttendanceSettingsDrawer({ settings, companyName, onClos
       <div className="modal-drawer" onClick={(e) => e.stopPropagation()}>
         <h3>Shifts &amp; rules of {companyName}</h3>
         <p className="muted">
-          Changes here apply to past days too. To move one person to another shift from a date, use Change shift in
-          their row instead.
+          Changes here apply to past days too, except in locked months. To move one person to another shift from a date,
+          use Change shift in their row instead.
         </p>
         <form onSubmit={onSubmit}>
           {shifts.map((s) => {

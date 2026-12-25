@@ -162,11 +162,10 @@ correctionsRouter.delete("/:id", async (req, res) => {
   const companyId = await oneCompany(req, res, req.query.companyId);
   if (!companyId) return;
   const { email: by, role } = req.adminUser!;
-  if (!id.success || !(await takeBack({ companyId, id: id.data, by, isManager: role === "MANAGER" }))) {
-    res.status(404).json({ error: "It was changed in the meantime. Reload the page." });
-    return;
-  }
-  res.json({ ok: true });
+  const result = id.success ? await takeBack({ companyId, id: id.data, by, isManager: role === "MANAGER" }) : null;
+  if (!result) res.status(404).json({ error: "It was changed in the meantime. Reload the page." });
+  else if (result.problem) res.status(400).json({ error: result.problem });
+  else res.json({ ok: true });
 });
 
 const decideSchema = z.object({

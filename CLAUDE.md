@@ -149,9 +149,9 @@ reading it all.
 - `/health` does a real DB round trip.
 
 ### Attendance (`src/attendance`)
-- Computed from `punch_records` on every request, never stored. `calculate.ts`
-  is pure and takes the company's rules; `data.ts` loads them. Rules are in
-  `docs/REFERENCE.md`.
+- Computed from `punch_records` on every request, never stored, except for
+  locked months. `calculate.ts` is pure and takes the company's rules; `data.ts`
+  loads them. Rules are in `docs/REFERENCE.md`.
 - A person is company + PIN (`ShiftAssignment`), not device + PIN. People and
   attendance are always for exactly one company: routes get it from
   `oneCompany()`, and a super admin opens the pages under
@@ -166,6 +166,14 @@ reading it all.
   `status` moves on, because the table is the audit trail. All writes go through
   `corrections.ts` and `oneAtATime()`: a queue within the process, so waiting
   ones hold no database connection, and an advisory lock between processes.
+- **Locked months** (2.30.0): `lockMonth()` copies a month's days to
+  `locked_attendance`, and `loadAttendance()` / `loadDays()` read them from there.
+  Reading is in `locked.ts`, locking in `locks.ts`. Anything new that changes past
+  attendance must refuse dates in a locked month (`lockedBecause()`,
+  `DayDetail.locked`). The days are JSON in the shape `AttendanceDay` had when
+  they were locked, so a field added later is missing in older months.
+- `Company.punchesDeletedTo` is how far retention has deleted punches, noted
+  before it deletes. Attendance can't tell a deleted punch from a missed one.
 - `PlatformSettings.punchRetentionDays` (null = same as `dataRetentionDays`)
   applies to punches only.
 

@@ -33,6 +33,10 @@ model Company {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // The latest punch that data retention has deleted, encoded like
+  // PunchRecord.punchTime. Attendance up to here may be incomplete.
+  punchesDeletedTo DateTime?
+
   adminUsers     AdminUser[]
   devices        Device[]
   pendingDevices PendingDevice[]
@@ -42,6 +46,8 @@ model Company {
   shifts             Shift[]
   shiftAssignments   ShiftAssignment[]
   corrections        AttendanceCorrection[]
+  attendanceLocks    AttendanceLock[]
+  lockEvents         AttendanceLockEvent[]
   personGroups       PersonGroup[]
   people             Person[]
 
@@ -426,6 +432,58 @@ model AttendanceCorrection {
   @@index([companyId, pin, date])
   @@index([companyId, status])
   @@map("attendance_corrections")
+}
+
+// A month whose attendance is final, usually because wages were paid on it. Its
+// figures are read from LockedAttendance instead of being calculated, so
+// nothing that changes later can alter them. Unlocking deletes the row.
+model AttendanceLock {
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  // The first day of the month.
+  month     DateTime @db.Date
+  lockedBy  String
+  lockedAt  DateTime @default(now())
+
+  people LockedAttendance[]
+
+  @@id([companyId, month])
+  @@map("attendance_locks")
+}
+
+// One person's days in a locked month, as they were when it was locked, with
+// the name, group and level they had then.
+model LockedAttendance {
+  companyId String
+  month     DateTime       @db.Date
+  lock      AttendanceLock @relation(fields: [companyId, month], references: [companyId, month], onDelete: Cascade)
+  pin       String
+  name      String?
+  // Not a relation: the group may be gone by now.
+  groupId   String?
+  groupName String?
+  level     PersonLevel
+  // LockedDay[] (src/attendance/locked.ts), oldest first.
+  days      Json
+
+  @@id([companyId, month, pin])
+  @@map("locked_attendance")
+}
+
+// Every time a month was locked or unlocked, kept for good.
+model AttendanceLockEvent {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  month     DateTime @db.Date
+  locked    Boolean
+  by        String
+  at        DateTime @default(now())
+  // Why it was unlocked.
+  reason    String?
+
+  @@index([companyId, month])
+  @@map("attendance_lock_events")
 }
 
 model WebhookDelivery {

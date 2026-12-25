@@ -171,6 +171,14 @@ export function dayWindow(date: string, changes: ShiftChange[], rules: CompanyRu
   return { start: dayStart(day, changes, rules), end: dayStart(day + DAY, changes, rules) };
 }
 
+// The day a punch belongs to. Usually its own date; the morning end of a night
+// shift belongs to the day before.
+export function dayOfPunch(time: number, changes: ShiftChange[], rules: CompanyRules): string {
+  let day = Date.parse(isoDate(time)) + DAY;
+  while (dayStart(day, changes, rules) > time) day -= DAY;
+  return isoDate(day);
+}
+
 // The punches that count: what the devices sent, with the corrections applied
 // and repeats left out.
 export function countedPunches(person: Pick<Person, "punches" | "corrections">, repeatMinutes: number): number[] {

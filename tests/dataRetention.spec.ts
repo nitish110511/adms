@@ -212,6 +212,46 @@ describe("runRetentionSweep", () => {
     expect(await prisma.deviceCommand.findUnique({ where: { id: recentCommand.id } })).not.toBeNull();
   });
 
+  it("remembers up to when each company's punches were deleted", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const ago = (days: number) => new Date(Date.now() - days * DAY);
+    const other = await createCompany();
+    const [first, second] = await Promise.all([createDevice(company.id), createDevice(company.id)]);
+    const punch = (deviceId: string, punchTime: Date, receivedAt = punchTime) =>
+      prisma.punchRecord.create({
+        data: { deviceId, devicePin: "5", punchTime, receivedAt, status: 0, verifyMode: 1, rawLine: "raw" },
+      });
+    const deletedTo = async (id: string) =>
+      (await prisma.company.findUniqueOrThrow({ where: { id } })).punchesDeletedTo?.getTime() ?? null;
+    const sweep = async (punchRetentionDays: number) => {
+      await prisma.platformSettings.update({ where: { id: "singleton" }, data: { punchRetentionDays } });
+      await runRetentionSweep();
+    };
+    await prisma.company.update({ where: { id: company.id }, data: { punchesDeletedTo: null } });
+
+    await punch(first.id, ago(50));
+    await punch(second.id, ago(45));
+    await punch(first.id, ago(44), ago(10)); // sent late, so it stays
+    await sweep(60);
+    expect(await deletedTo(company.id)).toBeNull();
+    const last = (await prisma.punchRecord.findFirstOrThrow({ where: { deviceId: second.id } })).punchTime.getTime();
+    await sweep(30);
+    expect(await deletedTo(company.id)).toBe(last);
+    expect(await deletedTo(other.id)).toBeNull();
+
+    // An older punch that turned up later doesn't set it back.
+    await punch(first.id, ago(90), ago(31));
+    await sweep(30);
+    expect(await deletedTo(company.id)).toBe(last);
+
+    // A clock years ahead doesn't put it in the future.
+    await punch(second.id, new Date("2039-01-01"), ago(31));
+    await sweep(30);
+    const noted = (await deletedTo(company.id))!;
+    expect(noted).toBeGreaterThan(last);
+    expect(noted).toBeLessThan(ago(29).getTime());
+  });
+
   it("never deletes Device, Company, AdminUser, or PendingDevice rows, no matter how old", async () => {
     await prisma.platformSettings.update({ where: { id: "singleton" }, data: { dataRetentionDays: 1, punchRetentionDays: null } });
 

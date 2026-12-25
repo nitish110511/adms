@@ -64,7 +64,7 @@ interface Props {
 export default function CorrectionFields({ value, onChange, day }: Props) {
   const set = (part: Partial<CorrectionValue>) => onChange({ ...value, ...part });
   const setTime = (i: number, time: string) => set({ times: value.times.map((t, j) => (j === i ? time : t)) });
-  const counted = day?.punches.filter((p) => p.device !== null && p.state === "COUNTED") ?? [];
+  const counted = day?.punches.filter((p) => !p.byHand && p.state === "COUNTED") ?? [];
 
   function fallsOnNextDay(clock: string): boolean {
     if (!day || !clock) return false;

@@ -20,6 +20,8 @@ import {
 } from "../attendance/calculate";
 import { countWaiting } from "../attendance/corrections";
 import { AttendanceRow, loadAttendance, loadRules, TooManyPunchesError } from "../attendance/data";
+import { lockedBecause, locksBetween, monthOfLock } from "../attendance/locked";
+import { latePunches, punchesDeletedTo } from "../attendance/locks";
 
 export const attendanceRouter = Router();
 
@@ -145,7 +147,11 @@ function totalsRows(rows: AttendanceRow[], sortBy: string | undefined, sortDir: 
   const sign = sortBy === "pin" && sortDir === "desc" ? -1 : 1;
   return Array.from(people.values())
     .sort(([a], [b]) => sign * comparePins(a, b))
-    .map((own) => ({ ...totalsFor(own), group: own[0].group, level: own[0].level }));
+    .map((own) => {
+      // As they are now, or were in the last locked month.
+      const { group, level } = own[own.length - 1];
+      return { ...totalsFor(own), group, level };
+    });
 }
 
 const page = <T>(rows: T[], q: ListQuery) => rows.slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
@@ -160,9 +166,11 @@ attendanceRouter.get("/", async (req, res) => {
   const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<AttendanceStatus, number>;
   for (const r of rows) counts[r.status]++;
 
-  const [settings, waiting] = await Promise.all([
+  const [settings, waiting, deletedTo, locks] = await Promise.all([
     getOrCreatePlatformSettings(prisma),
     countWaiting(companyId, managed),
+    punchesDeletedTo(companyId),
+    locksBetween(companyId, query.from, query.to),
   ]);
   const common = {
     counts,
@@ -170,8 +178,18 @@ attendanceRouter.get("/", async (req, res) => {
     waiting,
     page: query.page,
     pageSize: query.pageSize,
-    // Days older than this have lost their punches.
     punchesKeptDays: settings.punchRetentionDays ?? settings.dataRetentionDays,
+    // Punches up to this date were deleted. Null if none ever were.
+    punchesDeletedTo: deletedTo,
+    // The locked months among the chosen dates.
+    locks: await Promise.all(
+      locks.map(async (lock) => ({
+        month: monthOfLock(lock),
+        by: lock.lockedBy,
+        at: lock.lockedAt,
+        latePunches: await latePunches(companyId, lock),
+      }))
+    ),
   };
 
   if (query.view === "totals") {
@@ -478,6 +496,11 @@ attendanceRouter.post("/people/:pin/changes", async (req, res) => {
   const companyId = await oneCompany(req, res, parsed.data.companyId);
   if (!companyId) return;
   const { from, shiftId } = parsed.data;
+  const locked = await lockedBecause(companyId, from);
+  if (locked) {
+    res.status(400).json({ error: locked });
+    return;
+  }
   if (shiftId && !(await prisma.shift.findFirst({ where: { id: shiftId, companyId }, select: { id: true } }))) {
     res.status(400).json({ error: "Shift not found" });
     return;
@@ -500,10 +523,16 @@ attendanceRouter.delete("/people/:pin/changes/:id", async (req, res) => {
   }
   const companyId = await oneCompany(req, res, req.query.companyId);
   if (!companyId) return;
-  const { count } = await prisma.shiftAssignment.deleteMany({ where: { id: id.data, companyId, pin: pin.data } });
-  if (count === 0) {
+  const change = await prisma.shiftAssignment.findFirst({ where: { id: id.data, companyId, pin: pin.data } });
+  if (!change) {
     res.status(404).json({ error: "Not found" });
     return;
   }
+  const locked = await lockedBecause(companyId, isoDate(change.fromDate.getTime()));
+  if (locked) {
+    res.status(400).json({ error: locked });
+    return;
+  }
+  await prisma.shiftAssignment.deleteMany({ where: { id: change.id } });
   res.json({ person: await publicPerson(companyId, pin.data) });
 });

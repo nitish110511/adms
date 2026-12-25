@@ -367,6 +367,7 @@ label { display: block; font-size: 12px; color: var(--text-muted); margin-bottom
 
 .error-banner { background: var(--danger-tint); color: var(--danger); padding: 10px 14px; border-radius: var(--radius-sm); margin-bottom: 16px; font-size: 13px; }
 .notice-banner { background: var(--warning-tint); color: var(--warning-text); padding: 10px 14px; border-radius: var(--radius-sm); margin-bottom: 16px; font-size: 13px; }
+.info-banner { background: var(--accent-tint); color: var(--accent); padding: 10px 14px; border-radius: var(--radius-sm); margin-bottom: 16px; font-size: 13px; }
 .muted { color: var(--text-muted); font-size: 12px; }
 
 /* ---------- Filters / toolbars ---------- */
@@ -548,7 +549,7 @@ code.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12
 .cell-note.warn { color: var(--warning-text); }
 td.num, th.num { font-variant-numeric: tabular-nums; }
 .link-btn { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
-.notice-banner .link-btn, .notice-banner a { color: inherit; font-weight: 600; text-decoration: underline; }
+.notice-banner .link-btn, .notice-banner a, .info-banner .link-btn { color: inherit; font-weight: 600; text-decoration: underline; }
 
 /* Shifts & rules dialog */
 .shift-block { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 14px 2px; margin-bottom: 14px; }
@@ -586,3 +587,10 @@ td.num, th.num { font-variant-numeric: tabular-nums; }
 .correction.past strong { color: var(--text-muted); font-weight: 500; }
 .chosen-days { max-height: 120px; overflow-y: auto; }
 .chosen-days span { display: block; }
+
+/* Locking months */
+.warn-text { color: var(--warning-text); }
+.month-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.month-row .badge svg { vertical-align: -1px; }
+.month-form { display: grid; gap: 8px; margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); }
+.month-form .correction-actions { margin-top: 4px; }

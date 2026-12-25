@@ -28,6 +28,21 @@ export const SET_RESULTS: SetResult[] = ["PRESENT", "HALF_DAY", "ABSENT", "WEEKL
 export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export const weekdayOf = (date: string) => WEEKDAYS[new Date(date).getUTCDay()];
 
+// "December 2026", from "2026-12".
+export const formatMonth = (month: string) =>
+  new Date(`${month}-01`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+
+// The months a range of dates touches, as "2026-12".
+export function monthsBetween(from: string, to: string): string[] {
+  const months: string[] = [];
+  const day = new Date(`${from.slice(0, 7)}-01`);
+  while (day.toISOString().slice(0, 10) <= to) {
+    months.push(day.toISOString().slice(0, 7));
+    day.setUTCMonth(day.getUTCMonth() + 1);
+  }
+  return months;
+}
+
 export const formatDay = (date: string) => `${weekdayOf(date)} ${formatDateOnly(date, { utc: true })}`;
 
 // Whether a time falls on the calendar day after the one it counts for, as the

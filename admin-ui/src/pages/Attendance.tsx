@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Inbox, Settings2, X } from "lucide-react";
+import { Inbox, Lock, Settings2, X } from "lucide-react";
 import {
   api,
   AttendanceDay,
@@ -12,16 +12,21 @@ import {
 } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { formatDateOnly } from "../utils/dateFormat";
-import { ATTENDANCE_STATUSES, localDate, periods, WEEKDAYS } from "../utils/attendance";
+import { ATTENDANCE_STATUSES, formatMonth, monthsBetween, periods, WEEKDAYS } from "../utils/attendance";
 import { AttendanceDaysTable, AttendanceTotalsTable, parseDayId, PersonRef } from "../components/AttendanceTables";
 import AttendanceSettingsDrawer from "../components/AttendanceSettingsDrawer";
 import BulkCorrectionDrawer from "../components/BulkCorrectionDrawer";
 import type { PageCompany } from "../components/CompanyPage";
 import DateField from "../components/DateField";
 import DayDrawer from "../components/DayDrawer";
+import MonthsDrawer from "../components/MonthsDrawer";
 import PersonShiftDrawer from "../components/PersonShiftDrawer";
 import RequestsDrawer from "../components/RequestsDrawer";
 import { useSelection } from "../hooks/useSelection";
+
+// A month can be locked from the 2nd of the next. With fewer days than this,
+// its first punches would be gone by then, or soon after.
+const SAFE_DAYS = 45;
 
 function describeShift(s: AttendanceShift): string {
   const parts = [`${s.start} to ${s.end}`];
@@ -45,6 +50,7 @@ export default function Attendance({ company }: { company: PageCompany }) {
   const [correcting, setCorrecting] = useState<AttendanceDay | null>(null);
   const [correctingSelected, setCorrectingSelected] = useState<{ pin: string; date: string }[] | null>(null);
   const [showingRequests, setShowingRequests] = useState(false);
+  const [lockingMonths, setLockingMonths] = useState(false);
   const [version, setVersion] = useState(0);
   const { selected, toggle, toggleAll, clear } = useSelection();
 
@@ -92,7 +98,15 @@ export default function Attendance({ company }: { company: PageCompany }) {
   const shownRows = JSON.stringify([filters, view]);
   useEffect(clear, [shownRows, clear]);
 
-  const keptSince = summary && localDate(new Date(Date.now() - summary.punchesKeptDays * 24 * 60 * 60 * 1000));
+  const locks = summary?.locks ?? [];
+  const lockedMonths = locks.map((l) => l.month);
+  const latePunches = locks.reduce((sum, l) => sum + l.latePunches, 0);
+  // Days whose punches are gone, unless a lock kept their attendance.
+  const deletedTo = summary?.punchesDeletedTo;
+  const incomplete =
+    deletedTo &&
+    from <= deletedTo &&
+    monthsBetween(from, to < deletedTo ? to : deletedTo).some((m) => !lockedMonths.includes(m));
   const counts = summary ? ATTENDANCE_STATUSES.filter((s) => summary.counts[s.id] > 0) : [];
   const defaultShift = settings?.shifts.find((s) => s.isDefault);
 
@@ -150,9 +164,14 @@ export default function Attendance({ company }: { company: PageCompany }) {
             {summary && summary.waiting > 0 && <span className="count">{summary.waiting}</span>}
           </button>
           {!isManager && (
-            <button type="button" className="btn" disabled={!settings} onClick={() => setEditingRules(true)}>
-              <Settings2 size={14} aria-hidden /> Shifts &amp; rules
-            </button>
+            <>
+              <button type="button" className="btn" onClick={() => setLockingMonths(true)}>
+                <Lock size={14} aria-hidden /> Lock months
+              </button>
+              <button type="button" className="btn" disabled={!settings} onClick={() => setEditingRules(true)}>
+                <Settings2 size={14} aria-hidden /> Shifts &amp; rules
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -217,11 +236,33 @@ export default function Attendance({ company }: { company: PageCompany }) {
           </button>
         </div>
       )}
-      {summary && keptSince && from < keptSince && (
+      {locks.length > 0 && (
+        <div className="info-banner">
+          {lockedMonths.map(formatMonth).join(", ")} {locks.length === 1 ? "is" : "are"} locked, so{" "}
+          {locks.length === 1 ? "its" : "their"} figures no longer change.
+          {!isManager && latePunches > 0 && (
+            <>
+              {" "}
+              {latePunches === 1 ? "One punch" : `${latePunches} punches`} arrived after that and{" "}
+              {latePunches === 1 ? "isn't" : "aren't"} included.{" "}
+              <button type="button" className="link-btn" onClick={() => setLockingMonths(true)}>
+                See locked months
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {incomplete && (
         <div className="notice-banner">
-          Punches are deleted after {summary.punchesKeptDays} days, so attendance before{" "}
-          {formatDateOnly(keptSince, { utc: true })} is missing or incomplete.{" "}
-          {isSuperAdmin && <Link to="/settings">Keep punches longer</Link>}
+          Punches up to {formatDateOnly(deletedTo, { utc: true })} have been deleted. Attendance until then is missing
+          or incomplete.
+        </div>
+      )}
+      {summary && !isManager && summary.punchesKeptDays < SAFE_DAYS && (
+        <div className="notice-banner">
+          Punches are deleted after {summary.punchesKeptDays} days. That can be before their month is locked, and its
+          attendance would be lost.{" "}
+          {isSuperAdmin ? <Link to="/settings">Keep punches longer</Link> : "Ask your super admin to keep them longer."}
         </div>
       )}
 
@@ -244,7 +285,8 @@ export default function Attendance({ company }: { company: PageCompany }) {
             {...tableProps}
             selection={{ selected, toggle, toggleAll }}
             correctLabel={isManager ? "Request a correction" : "Correct"}
-            onCorrect={setCorrecting}
+            lockedMonths={lockedMonths}
+            onOpen={setCorrecting}
           />
         )}
       </div>
@@ -283,6 +325,14 @@ export default function Attendance({ company }: { company: PageCompany }) {
             clear();
             reload();
           }}
+        />
+      )}
+      {lockingMonths && (
+        <MonthsDrawer
+          companyId={companyId}
+          companyName={company.name!}
+          onClose={() => setLockingMonths(false)}
+          onChanged={reload}
         />
       )}
       {showingRequests && (
