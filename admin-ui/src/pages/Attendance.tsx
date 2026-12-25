@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Settings2, X } from "lucide-react";
-import { api, AttendanceQuery, AttendanceSettings, AttendanceShift, AttendanceSummary, CompanyOption } from "../api";
+import {
+  api,
+  AttendanceQuery,
+  AttendanceSettings,
+  AttendanceShift,
+  AttendanceSummary,
+  CompanyOption,
+  PersonGroup,
+} from "../api";
 import { useAuth } from "../context/AuthContext";
 import { formatDateOnly } from "../utils/dateFormat";
 import { ATTENDANCE_STATUSES, localDate, periods, WEEKDAYS } from "../utils/attendance";
@@ -24,6 +32,7 @@ export default function Attendance() {
   const [params, setParams] = useSearchParams();
   const [companies, setCompanies] = useState<CompanyOption[] | null>(null);
   const [settings, setSettings] = useState<AttendanceSettings | null>(null);
+  const [groups, setGroups] = useState<PersonGroup[]>([]);
   const [summary, setSummary] = useState<AttendanceSummary | null>(null);
   const [editingRules, setEditingRules] = useState(false);
   const [person, setPerson] = useState<PersonRef | null>(null);
@@ -39,6 +48,7 @@ export default function Attendance() {
   const to = params.get("to") || presets[0].to;
   const status = params.get("status") ?? "";
   const pin = params.get("pin") ?? "";
+  const groupId = params.get("groupId") ?? "";
   // With a single company there is nothing to choose.
   const companyId = params.get("companyId") || (companies?.length === 1 ? companies[0].id : "");
   const company = companies?.find((c) => c.id === companyId);
@@ -55,10 +65,15 @@ export default function Attendance() {
 
   useEffect(() => {
     setSettings(null);
+    setGroups([]);
     if (!companyId) return;
     let stale = false;
-    api.getAttendanceSettings(companyId).then(
-      (r) => !stale && setSettings(r.settings),
+    Promise.all([api.getAttendanceSettings(companyId), api.listGroups(companyId)]).then(
+      ([s, g]) => {
+        if (stale) return;
+        setSettings(s.settings);
+        setGroups(g.groups);
+      },
       // The table shows its own error; the rules button just stays off.
       () => {}
     );
@@ -70,6 +85,7 @@ export default function Attendance() {
   const filters: AttendanceQuery = {
     companyId: companyId || undefined,
     pin: pin || undefined,
+    groupId: groupId || undefined,
     from,
     to,
     status: view === "days" ? status || undefined : undefined,
@@ -113,6 +129,7 @@ export default function Attendance() {
     filters,
     version,
     showCompany: isSuperAdmin && !companyId,
+    showGroup: !companyId || groups.length > 0,
     controls,
     onSummary: setSummary,
     onChangeShift: setPerson,
@@ -140,7 +157,7 @@ export default function Attendance() {
             <select
               id="attendance-company"
               value={companyId}
-              onChange={(e) => set({ companyId: e.target.value, pin: "" })}
+              onChange={(e) => set({ companyId: e.target.value, pin: "", groupId: "" })}
             >
               <option value="">All companies</option>
               {companies.map((c) => (
@@ -171,6 +188,20 @@ export default function Attendance() {
         </div>
         <DateField id="attendance-from" label="From" value={from} onChange={(date) => set({ from: date })} />
         <DateField id="attendance-to" label="To" value={to} onChange={(date) => set({ to: date })} />
+        {groups.length > 0 && (
+          <div className="field">
+            <label htmlFor="attendance-group">Group</label>
+            <select id="attendance-group" value={groupId} onChange={(e) => set({ groupId: e.target.value })}>
+              <option value="">All</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+              <option value="none">No group</option>
+            </select>
+          </div>
+        )}
         {view === "days" && (
           <div className="field">
             <label htmlFor="attendance-status">Result</label>

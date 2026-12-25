@@ -294,6 +294,8 @@ export interface AttendanceDay {
   companyName: string;
   pin: string;
   name: string | null;
+  group: string | null;
+  level: PersonLevel;
   shift: string;
   punches: number[];
   firstIn: number | null;
@@ -312,6 +314,8 @@ export interface AttendanceTotals {
   companyName: string;
   pin: string;
   name: string | null;
+  group: string | null;
+  level: PersonLevel;
   shift: string;
   present: number;
   halfDay: number;
@@ -329,6 +333,8 @@ export interface AttendanceTotals {
 export interface AttendanceQuery extends TableParams {
   companyId?: string;
   pin?: string;
+  // "none" for people without a group.
+  groupId?: string;
   from: string;
   to: string;
   status?: string;
@@ -370,6 +376,63 @@ export interface AttendancePerson {
   name: string | null;
   changes: { id: string; from: string; shiftId: string | null; shiftName: string | null }[];
   shifts: { id: string | null; name: string; isDefault: boolean }[];
+}
+
+export type PersonLevel = "WORKER" | "MANAGER";
+
+export interface PersonGroup {
+  id: string;
+  name: string;
+  people: number;
+}
+
+// Someone's place on one device. `sync` is what the last thing sent about them
+// is waiting for, and null once the device has accepted it.
+export interface PersonDevice {
+  id: string;
+  on: boolean;
+  sync: { state: "WAITING" | "SENT" } | { state: "REFUSED"; code: number | null } | null;
+}
+
+export interface ListedPerson {
+  companyId: string;
+  pin: string;
+  name: string | null;
+  level: PersonLevel;
+  group: { id: string; name: string } | null;
+  // Null while they aren't tracked.
+  shift: string | null;
+  // The device's own clock, like AttendanceDay.
+  lastPunch: number | null;
+  devices: PersonDevice[];
+}
+
+export interface PeopleDevice {
+  id: string;
+  label: string;
+  // Whether the device's own list of people is known. Nobody new can be sent
+  // to it while it is UNREAD or LOADING. UNLISTED: asked, but got no list.
+  people: "UNREAD" | "LOADING" | "READY" | "UNLISTED";
+}
+
+export interface PeopleList {
+  people: ListedPerson[];
+  total: number;
+  nextPin: string | null;
+  devices: PeopleDevice[];
+}
+
+export type SkipReason = "NOT_LOADED" | "ADMIN" | "UNKNOWN" | "NO_NAME";
+export interface SendResult {
+  queued: number;
+  skipped: { pin: string; device: string; reason: SkipReason }[];
+}
+
+export interface PersonFields {
+  name: string;
+  groupId: string | null;
+  level: PersonLevel;
+  deviceIds: string[];
 }
 
 export const api = {
@@ -522,6 +585,25 @@ export const api = {
     del<{ person: AttendancePerson }>(
       `/attendance/people/${encodeURIComponent(pin)}/changes/${id}${buildQuery({ companyId })}`
     ),
+
+  listPeople: (params: { companyId: string; groupId?: string; level?: string } & TableParams) =>
+    get<PeopleList>(`/people${buildQuery({ ...params })}`),
+  addPerson: (companyId: string, data: PersonFields & { pin: string; shiftId: string | null }) =>
+    post<{ sent: SendResult }>("/people", { companyId, ...data }),
+  updatePerson: (companyId: string, pin: string, data: PersonFields) =>
+    patch<{ sent: SendResult }>(`/people/${encodeURIComponent(pin)}`, { companyId, ...data }),
+  removePerson: (companyId: string, pin: string) =>
+    del<{ ok: true }>(`/people/${encodeURIComponent(pin)}${buildQuery({ companyId })}`),
+  setPeopleGroup: (companyId: string, pins: string[], groupId: string | null) =>
+    post<{ changed: number }>("/people/group", { companyId, pins, groupId }),
+  setPeopleShift: (companyId: string, pins: string[], change: { from: string; shiftId: string | null }) =>
+    post<{ changed: number }>("/people/shift", { companyId, pins, ...change }),
+  sendPeople: (companyId: string, pins: string[], deviceIds: string[]) =>
+    post<{ sent: SendResult }>("/people/send", { companyId, pins, deviceIds }),
+  loadPeople: (companyId: string) => post<{ devices: number }>("/people/load", { companyId }),
+  listGroups: (companyId: string) => get<{ groups: PersonGroup[] }>(`/groups${buildQuery({ companyId })}`),
+  saveGroups: (companyId: string, groups: { id: string | null; name: string }[]) =>
+    patch<{ groups: PersonGroup[] }>("/groups", { companyId, groups }),
 
   deleteDeviceRawLog: (deviceId: string, logId: string) =>
     del<{ ok: true }>(`/devices/${deviceId}/raw-logs/${logId}`),

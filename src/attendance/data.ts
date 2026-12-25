@@ -1,7 +1,8 @@
-import { Prisma } from "@prisma/client";
+import { PersonLevel, Prisma } from "@prisma/client";
 import { prisma } from "../db/client";
 import { zonedWallClockNow } from "../adms/timezone";
-import { AttendanceDay, attendanceDays, CompanyRules, DAY, isoDate, Person, Shift } from "./calculate";
+import { DirectoryFilter, loadDirectory, personKey } from "../people/directory";
+import { AttendanceDay, attendanceDays, CompanyRules, DAY, isoDate, Shift, ShiftChange } from "./calculate";
 
 // Starting values for a company that hasn't saved its own rules yet.
 export const STARTING_SHIFT: Shift = {
@@ -61,45 +62,59 @@ export async function loadRules(companyIds: string[]): Promise<Map<string, Store
   );
 }
 
+// Everyone's shift changes, oldest first, by personKey.
+export async function loadShiftChanges(
+  rules: Map<string, StoredRules>,
+  pin?: string
+): Promise<Map<string, ShiftChange[]>> {
+  const rows = await prisma.shiftAssignment.findMany({
+    where: { companyId: { in: Array.from(rules.keys()) }, ...(pin ? { pin } : {}) },
+    orderBy: { fromDate: "asc" },
+  });
+  const changes = new Map<string, ShiftChange[]>();
+  for (const row of rows) {
+    const shift = row.shiftId === null ? null : rules.get(row.companyId)!.shifts.find((s) => s.id === row.shiftId);
+    // Added a moment ago, after the rules were read.
+    if (shift === undefined) continue;
+    const key = personKey(row.companyId, row.pin);
+    changes.set(key, [...(changes.get(key) ?? []), { from: isoDate(row.fromDate.getTime()), shift }]);
+  }
+  return changes;
+}
+
 export interface AttendanceRow extends AttendanceDay {
   companyId: string;
   companyName: string;
+  group: string | null;
+  level: PersonLevel;
 }
 
-export interface AttendanceRange {
-  // Undefined means every company (super admins only - the caller checks).
-  companyId?: string;
-  pin?: string;
+export interface AttendanceRange extends DirectoryFilter {
   from: string;
   to: string;
   now?: Date;
 }
 
 // Every person's days in the range, ordered by person and then by date.
-export async function loadAttendance({ companyId, pin, from, to, now }: AttendanceRange): Promise<AttendanceRow[]> {
-  const devices = await prisma.device.findMany({
-    where: companyId ? { companyId } : {},
-    select: { id: true, companyId: true, timezone: true, company: { select: { name: true } } },
-  });
+export async function loadAttendance({ from, to, now, ...filter }: AttendanceRange): Promise<AttendanceRow[]> {
+  const { devices, people } = await loadDirectory(filter);
   if (devices.length === 0) return [];
-  const deviceById = new Map(devices.map((d) => [d.id, d]));
-  const companyIds = Array.from(new Set(devices.map((d) => d.companyId)));
+  const companyOf = new Map(devices.map((d) => [d.id, d.companyId]));
+  const companyIds = Array.from(new Set(companyOf.values()));
 
-  const deviceId = { in: devices.map((d) => d.id) };
-  const wherePunch = { deviceId, ...(pin ? { devicePin: pin } : {}) };
   // A night shift, or late overtime, reaches past the range on both sides.
   const start = new Date(Date.parse(from) - DAY);
   const end = new Date(Date.parse(to) + 2 * DAY);
-  const inRange = { ...wherePunch, punchTime: { gte: start, lt: end } };
-  if ((await prisma.punchRecord.count({ where: inRange })) > MAX_PUNCHES) throw new TooManyPunchesError();
+  const punchCount = await prisma.punchRecord.count({
+    where: {
+      deviceId: { in: devices.map((d) => d.id) },
+      punchTime: { gte: start, lt: end },
+      ...(filter.pin ? { devicePin: filter.pin } : {}),
+    },
+  });
+  if (punchCount > MAX_PUNCHES) throw new TooManyPunchesError();
 
-  const [spans, punches, names, assignments, rules] = await Promise.all([
-    prisma.punchRecord.groupBy({
-      by: ["deviceId", "devicePin"],
-      where: wherePunch,
-      _min: { punchTime: true },
-      _max: { punchTime: true },
-    }),
+  const [punches, rules] = await Promise.all([
     // One row per person and device: as separate rows, a year of a large
     // company takes several times the memory.
     prisma.$queryRaw<{ deviceId: string; devicePin: string; times: Date[] }[]>`
@@ -107,70 +122,38 @@ export async function loadAttendance({ companyId, pin, from, to, now }: Attendan
       FROM punch_records
       WHERE "deviceId" IN (${Prisma.join(devices.map((d) => d.id))})
         AND "punchTime" >= ${start} AND "punchTime" < ${end}
-        ${pin ? Prisma.sql`AND "devicePin" = ${pin}` : Prisma.empty}
+        ${filter.pin ? Prisma.sql`AND "devicePin" = ${filter.pin}` : Prisma.empty}
       GROUP BY "deviceId", "devicePin"`,
-    // Oldest first, so the most recently updated name wins below.
-    prisma.deviceUser.findMany({
-      where: { deviceId, ...(pin ? { pin } : {}) },
-      select: { deviceId: true, pin: true, name: true },
-      orderBy: { updatedAt: "asc" },
-    }),
-    prisma.shiftAssignment.findMany({ where: { companyId: { in: companyIds }, ...(pin ? { pin } : {}) } }),
     loadRules(companyIds),
   ]);
+  const shiftChanges = await loadShiftChanges(rules, filter.pin);
 
-  const people = new Map<string, Person & { companyId: string; companyName: string; lastPunch: number }>();
-  const keyOf = (company: string, personPin: string) => `${company} ${personPin}`;
-
-  for (const span of spans) {
-    const device = deviceById.get(span.deviceId)!;
-    const first = span._min.punchTime!.getTime();
-    const last = span._max.punchTime!.getTime();
-    const key = keyOf(device.companyId, span.devicePin);
-    const person = people.get(key);
-    const clock = () => zonedWallClockNow(device.timezone, now).getTime();
-    if (!person) {
-      people.set(key, {
-        companyId: device.companyId,
-        companyName: device.company.name,
-        pin: span.devicePin,
-        name: null,
-        punches: [],
-        firstPunch: first,
-        lastPunch: last,
-        now: clock(),
-        assignments: [],
-      });
-      continue;
-    }
-    person.firstPunch = Math.min(person.firstPunch, first);
-    if (last > person.lastPunch) {
-      person.lastPunch = last;
-      person.now = clock();
-    }
-  }
-  for (const n of names) {
-    const person = people.get(keyOf(deviceById.get(n.deviceId)!.companyId, n.pin));
-    if (person) person.name = n.name;
-  }
+  const punchesOf = new Map<string, number[]>();
   for (const p of punches) {
-    const person = people.get(keyOf(deviceById.get(p.deviceId)!.companyId, p.devicePin));
-    if (person) person.punches = person.punches.concat(p.times.map((t) => t.getTime()));
-  }
-  for (const person of people.values()) person.punches.sort((a, b) => a - b);
-  for (const a of assignments) {
-    const shift = a.shiftId === null ? null : rules.get(a.companyId)!.shifts.find((s) => s.id === a.shiftId);
-    if (shift === undefined) continue;
-    people.get(keyOf(a.companyId, a.pin))?.assignments.push({ from: isoDate(a.fromDate.getTime()), shift });
+    const key = personKey(companyOf.get(p.deviceId)!, p.devicePin);
+    punchesOf.set(key, (punchesOf.get(key) ?? []).concat(p.times.map((t) => t.getTime())));
   }
 
-  return Array.from(people.values())
-    .filter((p) => p.lastPunch >= Date.parse(from) - SEEN_WITHIN)
-    .flatMap((p) =>
-      attendanceDays(p, rules.get(p.companyId)!, from, to).map((d) => ({
-        ...d,
-        companyId: p.companyId,
-        companyName: p.companyName,
-      }))
+  const rows: AttendanceRow[] = [];
+  for (const [key, person] of people) {
+    const { firstPunch, lastPunch, companyId, companyName } = person;
+    if (firstPunch === null || lastPunch! < Date.parse(from) - SEEN_WITHIN) continue;
+    const days = attendanceDays(
+      {
+        pin: person.pin,
+        name: person.name,
+        punches: (punchesOf.get(key) ?? []).sort((a, b) => a - b),
+        firstPunch,
+        now: zonedWallClockNow(person.timezone, now).getTime(),
+        shiftChanges: shiftChanges.get(key) ?? [],
+      },
+      rules.get(companyId)!,
+      from,
+      to
     );
+    for (const day of days) {
+      rows.push({ ...day, companyId, companyName, group: person.group?.name ?? null, level: person.level });
+    }
+  }
+  return rows;
 }

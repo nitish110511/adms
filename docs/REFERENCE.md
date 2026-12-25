@@ -437,13 +437,44 @@ index in the same change - see `src/utils/datatable.ts`.
 ### Names
 
 A punch only carries the PIN. The **Name** column in Punch Records and Failed
-Webhooks shows what the device itself has saved for that PIN, taken from the
-user records it uploads to `/iclock/cdata` (`USER PIN=…⇥Name=…` lines in
-`OPERLOG`, or `PIN=…⇥Name=…` lines in `USERINFO`). Only the PIN and name are
+Webhooks shows the name entered for that PIN on the People page, or else the one
+the device itself has saved. That comes from the user records the device uploads
+to `/iclock/cdata` (`USER PIN=…⇥Name=…` lines in `OPERLOG`, or `PIN=…⇥Name=…`
+lines in `USERINFO`). Only the PIN, the name and the user's rights (`Pri`) are
 stored (`device_users`, one row per device and PIN) — never the device password
-or card number on the same line. To load the people already on a device, send
-`DATA QUERY USERINFO` from Devices → Commands. If a PIN is given to someone
-else, their name shows on that PIN's older punches too.
+or card number on the same line. To load the people already on a device, use
+**Load from device** on the People page. If a PIN is given to someone else, their
+name shows on that PIN's older punches too.
+
+### People
+
+The **People** page lists everyone in a company. They come from three places
+(`src/people/directory.ts`): people an admin entered (`people`), people the
+devices reported (`device_users`), and PINs that have only punched. One PIN in
+one company is one person. Each can have a name, a group (`person_groups`) and a
+level, worker or manager. The level is information for lists and downloads; it
+changes nothing on the device.
+
+**Sending someone to a device** queues
+`DATA UPDATE USERINFO PIN=…⇥Name=…⇥Pri=0`. The device fetches it on its next
+`/iclock/getrequest` poll and answers on `/iclock/devicecmd`: `Return=0` or more
+means they are on the device, a negative code is shown as refused. These rules
+protect what is already there (`src/people/deviceSync.ts`):
+
+- Nobody is sent to a device until it has listed its people once
+  (`DATA QUERY USERINFO`, the **Load from device** button). Until then a PIN that
+  looks free could belong to someone there who has never punched, and the new
+  person would get their face. What counts is the list arriving, not the device
+  confirming the command. If it was asked and no list came within ten minutes, it
+  may be empty: the page then says so, and leaves checking the PIN to you.
+- Someone who can manage the device (`Pri` above 0) is never sent, because that
+  could take the right away. Nor is someone whose rights it didn't report.
+- Only the PIN, the name and `Pri=0` are sent. Firmware may differ in what it does
+  with the fields that are left out, such as a password.
+
+The face is scanned on the device itself (on a MiniTA: User Mgt. > All Users >
+the person > Edit > Face). **Remove** undoes an addition while the person has no
+punches, and sends `DATA DELETE USERINFO PIN=…` to the devices that have them.
 
 ### Attendance
 

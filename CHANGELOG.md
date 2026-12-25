@@ -12,6 +12,36 @@ backward-compatible features, PATCH for backward-compatible fixes.
 > **2.3.0** onward, every change that lands gets its own version bump and
 > its own entry here, in the same commit as the change itself.
 
+## [2.26.0] - 2026-12-25
+
+### Added
+
+- **People page.** Everyone in a company in one list, whether an admin added
+  them, a device reported them or they have only punched. Each person has a
+  name, a **group** (a team, crew or department) and a **level** (worker or
+  manager). A name entered here wins over the device's, in Punch Records and
+  Attendance too. Group and shift can be changed for several people at once.
+- **Adding people to devices.** A new person is sent to the chosen devices
+  with their PIN and name, and the list shows whether each device accepted
+  them. The face is still scanned on the device. Someone added by mistake can
+  be removed again, from the devices too, as long as they haven't punched.
+- **Load from device** asks a company's devices for the people they have.
+  Nobody is sent to a device before it has answered once, because a PIN could
+  already belong to someone there. People who can manage the device are never
+  sent, so they can't lose that right.
+- Attendance can be filtered by group, and its lists and downloads show the
+  group and level.
+
+### Changed
+
+- Devices > Commands shows a command the device refused (a negative `Return`)
+  as FAILED instead of ACKED.
+
+### Fixed
+
+- When a device answered several commands in one request, only the first answer
+  was recorded and the other commands stayed at SENT.
+
 ## [2.25.0] - 2026-12-25
 
 ### Added

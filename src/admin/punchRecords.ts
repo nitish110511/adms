@@ -111,29 +111,46 @@ export function statusCondition(status: WebhookStatus | undefined, maxAttempts: 
   return {};
 }
 
-// Looks up the name each punch's device has for its PIN (see
-// src/adms/deviceUsers.ts). Null when the device never reported one.
-async function personNameLookup(records: { deviceId: string; devicePin: string }[]) {
-  const users = await prisma.deviceUser.findMany({
-    where: {
-      deviceId: { in: Array.from(new Set(records.map((r) => r.deviceId))) },
-      pin: { in: Array.from(new Set(records.map((r) => r.devicePin))) },
-    },
-    select: { deviceId: true, pin: true, name: true },
-  });
-  const names = new Map(users.map((u) => [`${u.deviceId}:${u.pin}`, u.name]));
-  return (r: { deviceId: string; devicePin: string }) => names.get(`${r.deviceId}:${r.devicePin}`) ?? null;
+// Looks up each punch's person: the name an admin entered for the PIN (see
+// Person), or else the one its device has (see src/adms/deviceUsers.ts). Null
+// when there is neither.
+async function personNameLookup(records: { deviceId: string; devicePin: string; device: { companyId: string } }[]) {
+  const pin = { in: Array.from(new Set(records.map((r) => r.devicePin))) };
+  const companyId = { in: Array.from(new Set(records.map((r) => r.device.companyId))) };
+  const deviceId = { in: Array.from(new Set(records.map((r) => r.deviceId))) };
+  const [people, users] = await Promise.all([
+    prisma.person.findMany({ where: { companyId, pin }, select: { companyId: true, pin: true, name: true } }),
+    prisma.deviceUser.findMany({ where: { deviceId, pin }, select: { deviceId: true, pin: true, name: true } }),
+  ]);
+  const entered = new Map(people.map((p) => [`${p.companyId}:${p.pin}`, p.name]));
+  const reported = new Map(users.map((u) => [`${u.deviceId}:${u.pin}`, u.name]));
+  return (r: (typeof records)[number]) =>
+    entered.get(`${r.device.companyId}:${r.devicePin}`) || reported.get(`${r.deviceId}:${r.devicePin}`) || null;
 }
 
-// Search conditions matching punches by the person's name, one per device.
+// Search conditions matching punches by the person's name.
 async function personNameConditions(search: string, companyId?: string): Promise<Prisma.PunchRecordWhereInput[]> {
-  const users = await prisma.deviceUser.findMany({
-    where: { name: { contains: search, mode: "insensitive" }, ...(companyId ? { device: { companyId } } : {}) },
-    select: { deviceId: true, pin: true },
-  });
-  const pinsByDevice = new Map<string, string[]>();
-  for (const u of users) pinsByDevice.set(u.deviceId, [...(pinsByDevice.get(u.deviceId) ?? []), u.pin]);
-  return Array.from(pinsByDevice, ([deviceId, pins]) => ({ deviceId, devicePin: { in: pins } }));
+  const inCompany = companyId ? { companyId } : {};
+  const name = { contains: search, mode: "insensitive" } as const;
+  const [people, users] = await Promise.all([
+    prisma.person.findMany({ where: { ...inCompany, name }, select: { companyId: true, pin: true } }),
+    prisma.deviceUser.findMany({ where: { name, device: inCompany }, select: { deviceId: true, pin: true } }),
+  ]);
+  const together = (rows: { id: string; pin: string }[]) => {
+    const pins = new Map<string, string[]>();
+    for (const { id, pin } of rows) pins.set(id, [...(pins.get(id) ?? []), pin]);
+    return Array.from(pins, ([id, list]) => ({ id, devicePin: { in: list } }));
+  };
+  return [
+    ...together(people.map((p) => ({ id: p.companyId, pin: p.pin }))).map(({ id, devicePin }) => ({
+      device: { companyId: id },
+      devicePin,
+    })),
+    ...together(users.map((u) => ({ id: u.deviceId, pin: u.pin }))).map(({ id, devicePin }) => ({
+      deviceId: id,
+      devicePin,
+    })),
+  ];
 }
 
 const listQuerySchema = z.object({

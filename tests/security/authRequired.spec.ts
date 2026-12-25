@@ -81,6 +81,17 @@ const PROTECTED_ENDPOINTS: Endpoint[] = [
   { method: "get", path: `/api/admin/attendance/people/${PLACEHOLDER}` },
   { method: "post", path: `/api/admin/attendance/people/${PLACEHOLDER}/changes` },
   { method: "delete", path: `/api/admin/attendance/people/${PLACEHOLDER}/changes/${PLACEHOLDER}` },
+  // people.ts
+  { method: "get", path: "/api/admin/people" },
+  { method: "post", path: "/api/admin/people" },
+  { method: "patch", path: `/api/admin/people/${PLACEHOLDER}` },
+  { method: "delete", path: `/api/admin/people/${PLACEHOLDER}` },
+  { method: "post", path: "/api/admin/people/group" },
+  { method: "post", path: "/api/admin/people/shift" },
+  { method: "post", path: "/api/admin/people/send" },
+  { method: "post", path: "/api/admin/people/load" },
+  { method: "get", path: "/api/admin/groups" },
+  { method: "patch", path: "/api/admin/groups" },
   // webhookTemplates.ts
   { method: "get", path: "/api/admin/webhook-templates" },
   // settings.ts

@@ -14,25 +14,27 @@ describe("parseDeviceUsers", () => {
       "USER PIN=2\tName=Sita\tPri=14\tPasswd=\tCard=",
     ].join("\n");
     expect(parseDeviceUsers(body)).toEqual([
-      { pin: "1", name: "Ravi Kumar" },
-      { pin: "2", name: "Sita" },
+      { pin: "1", name: "Ravi Kumar", privilege: 0 },
+      { pin: "2", name: "Sita", privilege: 14 },
     ]);
   });
 
   it("reads bare PIN= lines (table=USERINFO), CRLF endings and names in other scripts", () => {
     expect(parseDeviceUsers("PIN=7\tName=रवि कुमार\tPrivilege=0\r\nPIN=8\tName=José=Luis\tCard=\r\n")).toEqual([
-      { pin: "7", name: "रवि कुमार" },
-      { pin: "8", name: "José=Luis" },
+      { pin: "7", name: "रवि कुमार", privilege: 0 },
+      { pin: "8", name: "José=Luis", privilege: null },
     ]);
   });
 
   it("tells a blank name apart from a line that has no name at all", () => {
-    expect(parseDeviceUsers("USER PIN=3\tName=\tPri=0")).toEqual([{ pin: "3", name: "" }]);
+    expect(parseDeviceUsers("USER PIN=3\tName=\tPri=0")).toEqual([{ pin: "3", name: "", privilege: 0 }]);
     expect(parseDeviceUsers("USER PIN=3\tPri=0")).toEqual([]);
   });
 
   it("strips NUL padding, keeps the last line for a repeated PIN, and survives junk", () => {
-    expect(parseDeviceUsers("USER PIN=4\tName=Old\nUSER PIN=4\tName=New\0\0\0")).toEqual([{ pin: "4", name: "New" }]);
+    expect(parseDeviceUsers("USER PIN=4\tName=Old\nUSER PIN=4\tName=New\0\0\0")).toEqual([
+      { pin: "4", name: "New", privilege: null },
+    ]);
     expect(parseDeviceUsers("")).toEqual([]);
     expect(parseDeviceUsers("USER PIN=\tName=Nobody\nPIN\nUSER\n=\t=\nID=1&Return=0&CMD=DATA")).toEqual([]);
   });
@@ -96,10 +98,10 @@ describe("names in punch records", () => {
     expect(names).toEqual({ "1": "Ravi Kumar", "2": null });
   });
 
-  it("keeps the PIN and name only - never the device password or card number", async () => {
+  it("keeps the PIN, name and rights only - never the device password or card number", async () => {
     await push(deviceA, "OPERLOG", "USER PIN=1\tName=Ravi\tPri=0\tPasswd=4321\tCard=[09E4812202]");
     const row = await prisma.deviceUser.findFirstOrThrow({ where: { deviceId: deviceA.id } });
-    expect(Object.keys(row).sort()).toEqual(["createdAt", "deviceId", "id", "name", "pin", "updatedAt"]);
+    expect(Object.keys(row).sort()).toEqual(["createdAt", "deviceId", "id", "name", "pin", "privilege", "updatedAt"]);
     expect(JSON.stringify(row)).not.toMatch(/4321|09E4812202/);
   });
 

@@ -51,8 +51,14 @@ export interface Person {
   firstPunch: number;
   // The wall clock right now, where their device is.
   now: number;
-  // Shift changes. A null shift means "not tracked from this date on".
-  assignments: { from: string; shift: Shift | null }[];
+  // Oldest first.
+  shiftChanges: ShiftChange[];
+}
+
+// A null shift means "not tracked from this date on".
+export interface ShiftChange {
+  from: string;
+  shift: Shift | null;
 }
 
 export type AttendanceStatus =
@@ -112,21 +118,21 @@ export function plannedMinutes(shift: Shift): number {
 
 const roundHours = (ms: number) => Math.round((ms / HOUR) * 100) / 100;
 
+// The shift someone works on a date.
+export function shiftOn(date: string, changes: ShiftChange[], defaultShift: Shift): Shift | null {
+  let shift: Shift | null = defaultShift;
+  for (const change of changes) {
+    if (change.from > date) break;
+    shift = change.shift;
+  }
+  return shift;
+}
+
 // One row per day the person was expected or came in, from `from` to `to`
 // (both YYYY-MM-DD, inclusive). Skips days before their first punch, days
 // that haven't started yet, and days they aren't tracked.
 export function attendanceDays(person: Person, rules: CompanyRules, from: string, to: string): AttendanceDay[] {
-  const changes = [...person.assignments].sort((a, b) => (a.from < b.from ? -1 : 1));
-
-  function assignedOn(day: number): Shift | null {
-    const date = isoDate(day);
-    let shift: Shift | null = rules.defaultShift;
-    for (const change of changes) {
-      if (change.from > date) break;
-      shift = change.shift;
-    }
-    return shift;
-  }
+  const assignedOn = (day: number) => shiftOn(isoDate(day), person.shiftChanges, rules.defaultShift);
 
   // Where one day ends and the next begins, so every punch has exactly one day.
   function dayStart(day: number): number {

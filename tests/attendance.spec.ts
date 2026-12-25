@@ -40,7 +40,7 @@ function days(punches: string[], options: Partial<Person> & { from?: string; to?
       punches: times,
       firstPunch: at("2026-12-01 07:00"),
       now: at("2026-12-31 12:00"),
-      assignments: [],
+      shiftChanges: [],
       ...person,
     },
     r,
@@ -200,9 +200,9 @@ describe("changing shift", () => {
     ].flat();
     const rows = days(punches, {
       to: "2026-12-21",
-      assignments: [
-        { from: "2026-12-19", shift: day },
+      shiftChanges: [
         { from: "2026-12-16", shift: night },
+        { from: "2026-12-19", shift: day },
       ],
     });
     expect(rows.map((d) => [d.date.slice(8), d.shift, d.hours, d.status])).toEqual([
@@ -221,7 +221,7 @@ describe("changing shift", () => {
     // Night on the 14th, back on days from the 15th: 07:05 is the night's "out".
     const rows = days(["2026-12-14 19:00", "2026-12-15 07:05", "2026-12-16 07:00", "2026-12-16 17:30"], {
       to: "2026-12-16",
-      assignments: [
+      shiftChanges: [
         { from: "2026-12-14", shift: night },
         { from: "2026-12-15", shift: day },
       ],
@@ -236,7 +236,7 @@ describe("changing shift", () => {
   it("drops someone from the day they are no longer tracked", () => {
     const rows = days(["2026-12-14 07:00", "2026-12-14 17:30"], {
       to: "2026-12-18",
-      assignments: [{ from: "2026-12-16", shift: null }],
+      shiftChanges: [{ from: "2026-12-16", shift: null }],
     });
     expect(rows.map((d) => d.date)).toEqual(["2026-12-14", "2026-12-15"]);
   });

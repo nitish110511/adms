@@ -14,6 +14,8 @@ the same code is self-hostable. See `README.md` for the user-facing story.
   adminUsers, settings, punchRecords, webhookTemplates, seed.
 - `src/attendance/` - works out attendance from punches; API in
   `src/admin/attendance.ts`.
+- `src/people/` - the list of people and sending them to devices; API in
+  `src/admin/people.ts`.
 - `src/webhooks/` - dispatcher and templates (run by `src/worker.ts`).
 - `src/server.ts` / `src/app.ts` - HTTP server; `src/worker.ts` - webhook worker;
   `src/retentionSweep.ts` - data retention (hosted keeps 10 days).
@@ -152,6 +154,16 @@ reading it all.
   applies to punches only.
 - Admin handlers here go through `handle()`: Express 4 doesn't catch a rejected
   async handler, and one stops the whole process.
+
+### People (`src/people`)
+- There is no single table of people: `loadDirectory()` joins `people` (entered
+  by an admin), `device_users` (reported by devices) and punches. Always go
+  through it for names, groups and who exists.
+- `sendToDevices()` is the only way people reach a device. Keep its guards:
+  nobody before the device has listed its people (`Device.peopleLoadedAt`),
+  never someone with `Pri` above 0 or unknown, always `Pri=0`, and no control
+  characters in a name (a tab would add a field).
+- `/iclock/devicecmd` can carry several answers; a negative `Return` is FAILED.
 
 ### Webhooks (`src/webhooks`, run by `worker.ts`)
 - Per-device URL, enabled flag, secret (HMAC `X-Webhook-Signature`), custom

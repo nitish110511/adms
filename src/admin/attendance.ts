@@ -1,7 +1,9 @@
-import { NextFunction, Request, Response, Router } from "express";
+import { Request, Response, Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db/client";
 import { resolveCompanyScope } from "../middleware/requireAdminAuth";
+import { comparePins, loadDirectory, personKey } from "../people/directory";
+import { handle, idSchema, isoDateSchema, nameSchema, oneCompany } from "./requests";
 import { dataTableQuerySchema, SortDir } from "../utils/datatable";
 import { getOrCreatePlatformSettings } from "../utils/retention";
 import {
@@ -18,14 +20,6 @@ import {
 import { AttendanceRow, loadAttendance, loadRules, TooManyPunchesError } from "../attendance/data";
 
 export const attendanceRouter = Router();
-
-// Express 4 drops a rejected promise from an async handler, and Node then
-// stops the whole server, device traffic included. This sends the error to
-// errorHandler instead (src/adms/router.ts does the same for devices).
-const handle =
-  (fn: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response, next: NextFunction) => {
-    fn(req, res).catch(next);
-  };
 
 const MAX_RANGE_DAYS = 366;
 
@@ -55,24 +49,12 @@ const STATUS_LABELS: Record<AttendanceStatus, string> = {
   HOLIDAY: "Holiday",
 };
 
-const isoDateSchema = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/)
-  .refine((v) => {
-    const ms = Date.parse(v);
-    return !Number.isNaN(ms) && isoDate(ms) === v;
-  }, "Not a real date")
-  .refine((v) => v >= "2000" && v < "2100", "Use a date between 2000 and 2099");
-
-// PostgreSQL can't store this character, not even to look for it.
-const noNul = (v: string) => !v.includes("\0");
-const idSchema = z.string().min(1).max(50).refine(noNul);
-const nameSchema = (max: number) => z.string().trim().min(1, "Fill in the name").max(max).refine(noNul);
-
 const listQuerySchema = dataTableQuerySchema.extend({
   companyId: idSchema.optional(),
   // One exact person, unlike search, which also matches part of a PIN.
   pin: idSchema.optional(),
+  // "none" for people without a group.
+  groupId: idSchema.optional(),
   from: isoDateSchema,
   to: isoDateSchema,
   status: z.enum(STATUSES).optional(),
@@ -105,6 +87,7 @@ async function rowsFor(req: Request, res: Response): Promise<{ query: ListQuery;
     rows = await loadAttendance({
       companyId: scope.all ? undefined : scope.companyId,
       pin: query.pin,
+      groupIds: query.groupId ? [query.groupId === "none" ? null : query.groupId] : undefined,
       from: query.from,
       to: query.to,
     });
@@ -119,9 +102,6 @@ async function rowsFor(req: Request, res: Response): Promise<{ query: ListQuery;
   return { query, rows };
 }
 
-// PINs are usually numbers: 9 before 10, not after it.
-const byPin = (a: { pin: string }, b: { pin: string }) =>
-  a.pin.length - b.pin.length || (a.pin < b.pin ? -1 : a.pin > b.pin ? 1 : 0);
 const byCompany = (a: AttendanceRow, b: AttendanceRow) =>
   a.companyName < b.companyName
     ? -1
@@ -133,17 +113,18 @@ const byCompany = (a: AttendanceRow, b: AttendanceRow) =>
           ? 1
           : 0;
 
-function sortDays(rows: AttendanceRow[], sortBy: string | undefined, sortDir: SortDir = "asc"): AttendanceRow[] {
+function dayRows(rows: AttendanceRow[], { status, sortBy, sortDir }: ListQuery): AttendanceRow[] {
   const sign = sortDir === "desc" ? -1 : 1;
   const byDate = (a: AttendanceRow, b: AttendanceRow) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
-  return [...rows].sort((a, b) =>
+  const shown = status ? rows.filter((r) => r.status === status) : [...rows];
+  return shown.sort((a, b) =>
     sortBy === "pin"
-      ? sign * byPin(a, b) || byCompany(a, b) || -byDate(a, b)
-      : (sortBy === "date" ? sign : -1) * byDate(a, b) || byCompany(a, b) || byPin(a, b)
+      ? sign * comparePins(a, b) || byCompany(a, b) || -byDate(a, b)
+      : (sortBy === "date" ? sign : -1) * byDate(a, b) || byCompany(a, b) || comparePins(a, b)
   );
 }
 
-type TotalsRow = AttendanceTotals & { companyId: string; companyName: string };
+type TotalsRow = AttendanceTotals & Pick<AttendanceRow, "companyId" | "companyName" | "group" | "level">;
 
 function totalsRows(rows: AttendanceRow[], sortBy: string | undefined, sortDir: SortDir = "asc"): TotalsRow[] {
   const people = new Map<string, AttendanceRow[]>();
@@ -155,8 +136,13 @@ function totalsRows(rows: AttendanceRow[], sortBy: string | undefined, sortDir: 
   }
   const sign = sortBy === "pin" && sortDir === "desc" ? -1 : 1;
   return Array.from(people.values())
-    .sort(([a], [b]) => (sortBy === "pin" ? sign * byPin(a, b) || byCompany(a, b) : byCompany(a, b) || byPin(a, b)))
-    .map((own) => ({ ...totalsFor(own), companyId: own[0].companyId, companyName: own[0].companyName }));
+    .sort(([a], [b]) =>
+      sortBy === "pin" ? sign * comparePins(a, b) || byCompany(a, b) : byCompany(a, b) || comparePins(a, b)
+    )
+    .map((own) => {
+      const { companyId, companyName, group, level } = own[0];
+      return { ...totalsFor(own), companyId, companyName, group, level };
+    });
 }
 
 const page = <T>(rows: T[], q: ListQuery) => rows.slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
@@ -187,11 +173,7 @@ attendanceRouter.get(
       res.json({ ...common, totals: page(totals, query), total: totals.length });
       return;
     }
-    const days = sortDays(
-      query.status ? rows.filter((r) => r.status === query.status) : rows,
-      query.sortBy,
-      query.sortDir
-    );
+    const days = dayRows(rows, query);
     res.json({ ...common, days: page(days, query), total: days.length });
   })
 );
@@ -205,6 +187,57 @@ function csvCell(value: string | number | null): string {
 
 const clock = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString().slice(11, 16));
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const LEVEL_LABELS = { WORKER: "Worker", MANAGER: "Manager" };
+
+type Cell = string | number | null;
+// The columns of a download: each heading with its value.
+type Columns<T> = [string, (row: T) => Cell][];
+
+const DAY_COLUMNS: Columns<AttendanceRow> = [
+  ["Date", (d) => d.date],
+  ["Day", (d) => WEEKDAYS[new Date(d.date).getUTCDay()]],
+  ["Company", (d) => d.companyName],
+  ["PIN", (d) => d.pin],
+  ["Name", (d) => d.name],
+  ["Group", (d) => d.group],
+  ["Level", (d) => LEVEL_LABELS[d.level]],
+  ["Shift", (d) => d.shift],
+  ["In", (d) => clock(d.firstIn)],
+  ["Out", (d) => clock(d.lastOut)],
+  ["Hours", (d) => d.hours],
+  ["Result", (d) => STATUS_LABELS[d.status]],
+  ["Late (min)", (d) => d.lateMinutes],
+  ["Early (min)", (d) => d.earlyMinutes],
+  ["Overtime (min)", (d) => d.overtimeMinutes],
+  ["Day off", (d) => d.holidayName ?? (d.dayOff === "WEEKLY_OFF" ? "Weekly off" : null)],
+  ["All punches", (d) => d.punches.map(clock).join(" ")],
+];
+
+const TOTALS_COLUMNS: Columns<TotalsRow> = [
+  ["Company", (t) => t.companyName],
+  ["PIN", (t) => t.pin],
+  ["Name", (t) => t.name],
+  ["Group", (t) => t.group],
+  ["Level", (t) => LEVEL_LABELS[t.level]],
+  ["Shift", (t) => t.shift],
+  ["Present", (t) => t.present],
+  ["Half day", (t) => t.halfDay],
+  ["Short day", (t) => t.shortDay],
+  ["Absent", (t) => t.absent],
+  ["Missing punch", (t) => t.missingPunch],
+  ["Days off", (t) => t.daysOff],
+  ["Worked on a day off", (t) => t.workedOnDayOff],
+  ["Late days", (t) => t.lateDays],
+  ["Early days", (t) => t.earlyDays],
+  ["Overtime hours", (t) => t.overtimeHours],
+  ["Hours", (t) => t.hours],
+];
+
+function csv<T>(columns: Columns<T>, rows: T[]): string {
+  const lines = [columns.map(([heading]) => heading), ...rows.map((row) => columns.map(([, value]) => value(row)))];
+  // The mark at the start tells Excel the names are UTF-8.
+  return `\uFEFF${lines.map((line) => line.map(csvCell).join(",")).join("\r\n")}\r\n`;
+}
 
 // Everything the filters match, for Excel. Same query as the list, without
 // the paging.
@@ -214,114 +247,18 @@ attendanceRouter.get(
     const loaded = await rowsFor(req, res);
     if (!loaded) return;
     const { query, rows } = loaded;
-
-    let table: (string | number | null)[][];
-    if (query.view === "totals") {
-      table = [
-        [
-          "Company",
-          "PIN",
-          "Name",
-          "Shift",
-          "Present",
-          "Half day",
-          "Short day",
-          "Absent",
-          "Missing punch",
-          "Days off",
-          "Worked on a day off",
-          "Late days",
-          "Early days",
-          "Overtime hours",
-          "Hours",
-        ],
-        ...totalsRows(rows, query.sortBy, query.sortDir).map((t) => [
-          t.companyName,
-          t.pin,
-          t.name,
-          t.shift,
-          t.present,
-          t.halfDay,
-          t.shortDay,
-          t.absent,
-          t.missingPunch,
-          t.daysOff,
-          t.workedOnDayOff,
-          t.lateDays,
-          t.earlyDays,
-          t.overtimeHours,
-          t.hours,
-        ]),
-      ];
-    } else {
-      table = [
-        [
-          "Date",
-          "Day",
-          "Company",
-          "PIN",
-          "Name",
-          "Shift",
-          "In",
-          "Out",
-          "Hours",
-          "Result",
-          "Late (min)",
-          "Early (min)",
-          "Overtime (min)",
-          "Day off",
-          "All punches",
-        ],
-        ...sortDays(
-          query.status ? rows.filter((r) => r.status === query.status) : rows,
-          query.sortBy,
-          query.sortDir
-        ).map((d) => [
-          d.date,
-          WEEKDAYS[new Date(d.date).getUTCDay()],
-          d.companyName,
-          d.pin,
-          d.name,
-          d.shift,
-          clock(d.firstIn),
-          clock(d.lastOut),
-          d.hours,
-          STATUS_LABELS[d.status],
-          d.lateMinutes,
-          d.earlyMinutes,
-          d.overtimeMinutes,
-          d.holidayName ?? (d.dayOff === "WEEKLY_OFF" ? "Weekly off" : null),
-          d.punches.map(clock).join(" "),
-        ]),
-      ];
-    }
-
     const range = query.from === query.to ? query.from : `${query.from}-to-${query.to}`;
     res.attachment(`attendance-${query.view === "totals" ? "totals-" : ""}${range}.csv`);
     res.type("text/csv; charset=utf-8");
-    // The mark at the start tells Excel the names are UTF-8.
-    res.send(`\uFEFF${table.map((line) => line.map(csvCell).join(",")).join("\r\n")}\r\n`);
+    res.send(
+      query.view === "totals"
+        ? csv(TOTALS_COLUMNS, totalsRows(rows, query.sortBy, query.sortDir))
+        : csv(DAY_COLUMNS, dayRows(rows, query))
+    );
   })
 );
 
 // ---- Shifts and rules, one company at a time ----
-
-// The company a request is about, or a 400. Company admins always get their
-// own, whatever they ask for.
-async function oneCompany(req: Request, res: Response, requested: unknown): Promise<string | null> {
-  const parsed = idSchema.optional().safeParse(requested);
-  const scope = parsed.success ? resolveCompanyScope(req, parsed.data) : null;
-  if (!scope || scope.all) {
-    res.status(400).json({ error: "Choose a company" });
-    return null;
-  }
-  const company = await prisma.company.findUnique({ where: { id: scope.companyId }, select: { id: true } });
-  if (!company) {
-    res.status(400).json({ error: "Company not found" });
-    return null;
-  }
-  return company.id;
-}
 
 const toClock = (minute: number | null) =>
   minute === null
@@ -478,24 +415,20 @@ attendanceRouter.patch(
 // ---- One person's shift changes ----
 
 async function publicPerson(companyId: string, pin: string) {
-  const [rules, changes, user] = await Promise.all([
+  const [rules, changes, { people }] = await Promise.all([
     loadRules([companyId]),
     prisma.shiftAssignment.findMany({
       where: { companyId, pin },
       orderBy: { fromDate: "asc" },
       include: { shift: { select: { name: true } } },
     }),
-    prisma.deviceUser.findFirst({
-      where: { pin, device: { companyId } },
-      orderBy: { updatedAt: "desc" },
-      select: { name: true },
-    }),
+    loadDirectory({ companyId, pin }),
   ]);
   const { shifts, defaultShift } = rules.get(companyId)!;
   return {
     companyId,
     pin,
-    name: user?.name ?? null,
+    name: people.get(personKey(companyId, pin))?.name ?? null,
     changes: changes.map((c) => ({
       id: c.id,
       from: isoDate(c.fromDate.getTime()),

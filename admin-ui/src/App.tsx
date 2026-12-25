@@ -10,6 +10,7 @@ import Companies from "./pages/Companies";
 import Devices from "./pages/Devices";
 import UnregisteredDevices from "./pages/UnregisteredDevices";
 import Attendance from "./pages/Attendance";
+import People from "./pages/People";
 import PunchRecords from "./pages/PunchRecords";
 import FailedWebhooks from "./pages/FailedWebhooks";
 import AdminUsers from "./pages/AdminUsers";
@@ -35,6 +36,7 @@ export default function App() {
         <Route path="companies" element={<Companies />} />
         <Route path="devices" element={<Devices />} />
         <Route path="unregistered-devices" element={<UnregisteredDevices />} />
+        <Route path="people" element={<People />} />
         <Route path="attendance" element={<Attendance />} />
         <Route path="punch-records" element={<PunchRecords />} />
         <Route path="failed-webhooks" element={<FailedWebhooks />} />

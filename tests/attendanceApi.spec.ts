@@ -191,13 +191,15 @@ describe("daily attendance", () => {
     const lines = res.text.slice(1).trimEnd().split("\r\n");
     expect(lines).toHaveLength(13);
     expect(lines[1]).toBe(
-      `2026-11-02,Mon,${companyA.name},1,Ravi Kumar,Day shift,07:00,17:30,8.5,Present,,,,,07:00 17:30`
+      `2026-11-02,Mon,${companyA.name},1,Ravi Kumar,,Worker,Day shift,07:00,17:30,8.5,Present,,,,,07:00 17:30`
     );
     expect(lines[2]).toContain(`,10,"'=Sita, Devi",`);
 
     const totals = await get(adminA, "/export", { ...WEEK, view: "totals" });
     expect(totals.headers["content-disposition"]).toContain("attendance-totals-2026-11-02-to-2026-11-07.csv");
-    expect(totals.text.split("\r\n")[1]).toBe(`${companyA.name},1,Ravi Kumar,Day shift,2,1,0,3,0,0,0,1,1,0,22.58`);
+    expect(totals.text.split("\r\n")[1]).toBe(
+      `${companyA.name},1,Ravi Kumar,,Worker,Day shift,2,1,0,3,0,0,0,1,1,0,22.58`
+    );
   });
 
   it("rejects dates it can't use", async () => {
@@ -314,6 +316,16 @@ describe("a person's shift changes", () => {
     }
     expect((await get(adminA, "", { ...WEEK, pin: "1" })).body.total).toBe(6);
     expect((await request(app).delete(`${BASE}/people/1/changes/nope`).set("Cookie", adminA.cookie)).status).toBe(404);
+  });
+
+  it("puts a change entered later, for an earlier date, in its place", async () => {
+    const [, night] = (await saveShifts(adminA, [DAY_SHIFT, NIGHT_SHIFT])).shifts;
+    const change = (body: object) =>
+      request(app).post(`${BASE}/people/1/changes`).set("Cookie", adminA.cookie).send(body);
+    await change({ from: "2026-11-05", shiftId: null });
+    await change({ from: "2026-11-04", shiftId: night.id });
+    const { days } = (await get(adminA, "", { ...WEEK, pin: "1", sortBy: "date", sortDir: "asc" })).body;
+    expect(days.map((d: { shift: string }) => d.shift)).toEqual(["Day", "Day", "Night"]);
   });
 
   it("puts people back on the default when their shift is removed", async () => {

@@ -2,6 +2,9 @@ export interface ParsedDeviceUser {
   pin: string;
   // Empty when the person has no name saved on the device.
   name: string;
+  // 0 is an ordinary user, anything else some kind of administrator. Null
+  // when the line doesn't say.
+  privilege: number | null;
 }
 
 // Reads the people out of a device's user upload. Firmware sends them in two
@@ -10,10 +13,10 @@ export interface ParsedDeviceUser {
 // lines (table=USERINFO). Every other kind of line starts with its own
 // keyword ("FP PIN=1\t..."), so it never matches.
 //
-// Only the PIN and name are read: the same line also carries the person's
-// device password and card number, which nothing here needs.
+// Only these fields are read: the same line also carries the person's device
+// password and card number, which nothing here needs.
 export function parseDeviceUsers(body: string): ParsedDeviceUser[] {
-  const names = new Map<string, string>();
+  const users = new Map<string, ParsedDeviceUser>();
   for (const line of body.split(/\r?\n/)) {
     const match = /^\s*(?:USER(?:INFO)?\s+)?(PIN=.*)$/i.exec(line);
     if (!match) continue;
@@ -28,7 +31,9 @@ export function parseDeviceUsers(body: string): ParsedDeviceUser[] {
     const pin = fields.get("pin");
     const name = fields.get("name");
     // No Name field at all means "not reported", which is not the same as blank.
-    if (pin && name !== undefined) names.set(pin, name);
+    if (!pin || name === undefined) continue;
+    const privilege = fields.get("pri") ?? fields.get("privilege") ?? "";
+    users.set(pin, { pin, name, privilege: /^\d{1,4}$/.test(privilege) ? Number(privilege) : null });
   }
-  return Array.from(names, ([pin, name]) => ({ pin, name }));
+  return Array.from(users.values());
 }

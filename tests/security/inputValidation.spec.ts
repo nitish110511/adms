@@ -299,6 +299,31 @@ describe("bulk-action endpoints reject malformed id arrays", () => {
   });
 });
 
+describe("people and groups answer odd input with a 400 or 404, never a 500", () => {
+  const person = { pin: "5", name: "Ravi", groupId: null, level: "WORKER", shiftId: null, deviceIds: [] };
+  it.each([
+    ["post", "/people", []],
+    ["post", "/people", { ...person, pin: 5 }],
+    ["post", "/people", { ...person, name: "Ravi\0" }],
+    ["post", "/people", { ...person, groupId: "\0" }],
+    ["post", "/people", { ...person, deviceIds: "all" }],
+    ["post", "/people", { ...person, deviceIds: [{ id: 1 }] }],
+    ["patch", "/people/%00", person],
+    ["patch", "/people/12345", person],
+    ["delete", "/people/%00", undefined],
+    ["post", "/people/group", { pins: "1", groupId: null }],
+    ["post", "/people/group", { pins: ["\0"], groupId: null }],
+    ["post", "/people/shift", { pins: ["1"], from: "0000-01-01", shiftId: null }],
+    ["post", "/people/send", { pins: ["1"], deviceIds: ["\0"] }],
+    ["patch", "/groups", { groups: [{ id: null, name: "a\0" }] }],
+    ["patch", "/groups", { groups: Array.from({ length: 201 }, (_, i) => ({ id: null, name: `g${i}` })) }],
+    ["patch", "/groups", {}],
+  ] as const)("%s %s with %j", async (method, path, body) => {
+    const res = await request(app)[method](`/api/admin${path}`).set("Cookie", adminA.cookie).send(body as object);
+    expect([400, 404]).toContain(res.status);
+  });
+});
+
 describe("attendance answers odd input with a 400, never a 500", () => {
   const RANGE = "from=2026-12-01&to=2026-12-02";
   it.each([

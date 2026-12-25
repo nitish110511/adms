@@ -39,6 +39,8 @@ model Company {
   attendanceHolidays AttendanceHoliday[]
   shifts             Shift[]
   shiftAssignments   ShiftAssignment[]
+  personGroups       PersonGroup[]
+  people             Person[]
 
   // Datatable sort columns (the Companies page sorts by name / created).
   @@index([name])
@@ -115,6 +117,11 @@ model Device {
   // claim time - see the 20260817150000_device_timezone_required
   // migration for the one-time backfill of devices that predate this.
   timezone            String
+
+  // When the device last listed its people for us (DATA QUERY USERINFO). Until
+  // the first time nobody new is sent to it: their PIN could belong to someone
+  // there who has never punched. See src/people/deviceSync.ts.
+  peopleLoadedAt      DateTime?
 
   webhookUrl          String?
   webhookSecret       String?
@@ -211,12 +218,58 @@ model DeviceUser {
   deviceId  String
   device    Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   pin       String
+  // Blank for someone the device has without a name.
   name      String
+  // Their rights on the device: 0 is an ordinary user, anything else some
+  // kind of administrator. Null when the device didn't say.
+  privilege Int?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([deviceId, pin])
   @@map("device_users")
+}
+
+enum PersonLevel {
+  WORKER
+  MANAGER
+}
+
+// A team, crew or department.
+model PersonGroup {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  people Person[]
+
+  @@unique([companyId, name])
+  @@map("person_groups")
+}
+
+// What an admin has entered about a person. Someone who only exists on a
+// device or in punches has no row here until they are edited: the full list
+// of people comes from src/people/directory.ts. Identified by PIN within a
+// company, like ShiftAssignment.
+model Person {
+  id        String       @id @default(cuid())
+  companyId String
+  company   Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  pin       String
+  // Wins over the name on a device. Null = use the device's.
+  name      String?
+  level     PersonLevel  @default(WORKER)
+  groupId   String?
+  group     PersonGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@unique([companyId, pin])
+  @@index([groupId])
+  @@map("people")
 }
 
 // How a company's attendance is worked out (see src/attendance). A company
