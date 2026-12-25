@@ -190,14 +190,14 @@ describe("daily attendance", () => {
     const lines = res.text.slice(1).trimEnd().split("\r\n");
     expect(lines).toHaveLength(13);
     expect(lines[1]).toBe(
-      `2026-11-02,Mon,${companyA.name},1,Ravi Kumar,,Worker,Day shift,07:00,17:30,8.5,Present,,,,,07:00 17:30`
+      `2026-11-02,Mon,${companyA.name},1,Ravi Kumar,,Worker,Day shift,07:00,17:30,8.5,Present,,,,,07:00 17:30,`
     );
     expect(lines[2]).toContain(`,10,"'=Sita, Devi",`);
 
     const totals = await get(adminA, "/export", { ...WEEK, view: "totals" });
     expect(totals.headers["content-disposition"]).toContain("attendance-totals-2026-11-02-to-2026-11-07.csv");
     expect(totals.text.split("\r\n")[1]).toBe(
-      `${companyA.name},1,Ravi Kumar,,Worker,Day shift,2,1,0,3,0,0,0,1,1,0,22.58`
+      `${companyA.name},1,Ravi Kumar,,Worker,Day shift,2,1,0,3,0,0,0,1,1,0,22.58,0`
     );
   });
 

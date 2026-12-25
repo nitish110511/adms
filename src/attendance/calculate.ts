@@ -44,16 +44,40 @@ export interface CompanyRules {
 export interface Person {
   pin: string;
   name: string | null;
-  // Ascending, and covering at least a day before and two days after the
-  // range being calculated.
+  // As the devices sent them. Ascending, and covering at least a day before
+  // and two days after the range being calculated.
   punches: number[];
-  // The first punch ever stored for them: no absences are counted before it.
-  firstPunch: number;
+  // Changes made by hand to the same days, newest first. Approved ones only.
+  corrections: Correction[];
+  // The first punch ever stored for them, and the first day ever corrected.
+  // No absences are counted before either.
+  firstPunch: number | null;
+  firstCorrected: string | null;
   // The wall clock right now, where their device is.
   now: number;
   // Oldest first.
   shiftChanges: ShiftChange[];
 }
+
+// What a day can be set to by hand.
+export const SET_RESULTS = ["PRESENT", "HALF_DAY", "ABSENT", "WEEKLY_OFF"] as const;
+export type SetResult = (typeof SET_RESULTS)[number];
+
+// A change made by hand. What a device sent is never altered: a correction is
+// applied on top of it, and taking it back restores the day.
+export type Correction = {
+  id: string;
+  // The day it was made for.
+  date: string;
+  reason: string;
+  by: string;
+  // Set when it began as a manager's request.
+  approvedBy: string | null;
+} & (
+  | { kind: "ADD_PUNCH" | "IGNORE_PUNCH"; time: number }
+  // The result and figures of the whole day, whatever the punches say.
+  | { kind: "SET_RESULT"; result: SetResult; hours: number | null; overtimeMinutes: number | null }
+);
 
 // A null shift means "not tracked from this date on".
 export interface ShiftChange {
@@ -90,6 +114,8 @@ export interface AttendanceDay {
   // Set on a weekly off or holiday even when the person worked.
   dayOff: "WEEKLY_OFF" | "HOLIDAY" | null;
   holidayName: string | null;
+  // Those that made a difference to this day.
+  corrections: Correction[];
 }
 
 export const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -128,37 +154,80 @@ export function shiftOn(date: string, changes: ShiftChange[], defaultShift: Shif
   return shift;
 }
 
+// Where a person's day starts. The one before it ends there, so every punch has
+// exactly one day.
+function dayStart(day: number, changes: ShiftChange[], { defaultShift }: CompanyRules): number {
+  const shift = shiftOn(isoDate(day), changes, defaultShift) ?? defaultShift;
+  const before = shiftOn(isoDate(day - DAY), changes, defaultShift) ?? defaultShift;
+  const start = day + shift.startMinute * MINUTE - EARLY_ARRIVAL;
+  if (before === shift) return start;
+  return Math.max(start, day - DAY + endOffset(before) * MINUTE + LATE_LEAVING);
+}
+
+// The times that count as one day of a person: from start, up to but not
+// including end.
+export function dayWindow(date: string, changes: ShiftChange[], rules: CompanyRules): { start: number; end: number } {
+  const day = Date.parse(date);
+  return { start: dayStart(day, changes, rules), end: dayStart(day + DAY, changes, rules) };
+}
+
+// The punches that count: what the devices sent, with the corrections applied
+// and repeats left out.
+export function countedPunches(person: Pick<Person, "punches" | "corrections">, repeatMinutes: number): number[] {
+  const timesOf = (kind: Correction["kind"]) =>
+    person.corrections.flatMap((c) => (c.kind === kind && c.kind !== "SET_RESULT" ? [c.time] : []));
+  const ignored = new Set(timesOf("IGNORE_PUNCH"));
+  const all = person.punches
+    .filter((t) => !ignored.has(t))
+    .concat(timesOf("ADD_PUNCH"))
+    .sort((a, b) => a - b);
+  return all.filter((t, i) => i === 0 || t - all[i - 1] > repeatMinutes * MINUTE);
+}
+
 // One row per day the person was expected or came in, from `from` to `to`
 // (both YYYY-MM-DD, inclusive). Skips days before their first punch, days
 // that haven't started yet, and days they aren't tracked.
 export function attendanceDays(person: Person, rules: CompanyRules, from: string, to: string): AttendanceDay[] {
-  const assignedOn = (day: number) => shiftOn(isoDate(day), person.shiftChanges, rules.defaultShift);
-
-  // Where one day ends and the next begins, so every punch has exactly one day.
-  function dayStart(day: number): number {
-    const shift = assignedOn(day) ?? rules.defaultShift;
-    const before = assignedOn(day - DAY) ?? rules.defaultShift;
-    const start = day + shift.startMinute * MINUTE - EARLY_ARRIVAL;
-    if (before === shift) return start;
-    return Math.max(start, day - DAY + endOffset(before) * MINUTE + LATE_LEAVING);
-  }
-
-  const punches = person.punches.filter((t, i) => i === 0 || t - person.punches[i - 1] > rules.repeatMinutes * MINUTE);
+  const { shiftChanges, corrections, firstPunch, firstCorrected } = person;
+  const punches = countedPunches(person, rules.repeatMinutes);
 
   const days: AttendanceDay[] = [];
   let next = 0;
   for (let day = Date.parse(from); day <= Date.parse(to); day += DAY) {
-    const start = dayStart(day);
-    const end = dayStart(day + DAY);
+    const date = isoDate(day);
+    const { start, end } = dayWindow(date, shiftChanges, rules);
     while (next < punches.length && punches[next] < start) next++;
     const own: number[] = [];
     while (next < punches.length && punches[next] < end) own.push(punches[next++]);
 
-    const shift = assignedOn(day);
-    if (!shift || start > person.now || end <= person.firstPunch) continue;
-    days.push(toDay(person, rules, shift, day, own, person.now < end));
+    const shift = shiftOn(date, shiftChanges, rules.defaultShift);
+    const known = (firstPunch !== null && end > firstPunch) || (firstCorrected !== null && date >= firstCorrected);
+    if (!shift || start > person.now || !known) continue;
+    // After a change of shift, a punch can count for another day than the one it
+    // was entered on.
+    const made = corrections.filter((c) =>
+      c.kind === "SET_RESULT" ? c.date === date : c.time >= start && c.time < end
+    );
+    days.push(withResult(toDay(person, rules, shift, day, own, person.now < end), made));
   }
   return days;
+}
+
+// A result set by hand replaces what the punches come to. The punches stay
+// visible beside it.
+function withResult(day: AttendanceDay, corrections: Correction[]): AttendanceDay {
+  const set = corrections.find((c) => c.kind === "SET_RESULT");
+  if (set?.kind !== "SET_RESULT") return { ...day, corrections };
+  return {
+    ...day,
+    corrections,
+    status: set.result,
+    hours: set.hours,
+    overtimeMinutes: set.overtimeMinutes,
+    lateMinutes: null,
+    earlyMinutes: null,
+    dayOff: set.result === "WEEKLY_OFF" ? "WEEKLY_OFF" : day.dayOff,
+  };
 }
 
 function toDay(
@@ -223,6 +292,7 @@ function toDay(
     status,
     dayOff,
     holidayName,
+    corrections: [],
   };
 }
 
@@ -242,7 +312,12 @@ export interface AttendanceTotals {
   earlyDays: number;
   overtimeHours: number;
   hours: number;
+  correctedDays: number;
 }
+
+// Whether someone worked on a day that wasn't a working day for them.
+export const workedOnDayOff = ({ dayOff, status }: Pick<AttendanceDay, "dayOff" | "status">) =>
+  dayOff !== null && status !== "WEEKLY_OFF" && status !== "HOLIDAY" && status !== "ABSENT";
 
 // Adds up one person's days. Days still in progress are left out of every
 // count. Hours are the sum of the rounded daily hours, so they match what a
@@ -262,10 +337,11 @@ export function totalsFor(days: AttendanceDay[]): AttendanceTotals {
     absent: count((d) => d.status === "ABSENT"),
     missingPunch: count((d) => d.status === "MISSING_PUNCH"),
     daysOff: count((d) => d.status === "WEEKLY_OFF" || d.status === "HOLIDAY"),
-    workedOnDayOff: count((d) => d.dayOff !== null && d.punches.length > 0),
+    workedOnDayOff: count(workedOnDayOff),
     lateDays: count((d) => d.lateMinutes !== null),
     earlyDays: count((d) => d.earlyMinutes !== null),
     overtimeHours: sum((d) => Math.round(((d.overtimeMinutes ?? 0) / 60) * 100) / 100),
     hours: sum((d) => (d.status === "OUT_NOW" ? 0 : (d.hours ?? 0))),
+    correctedDays: count((d) => d.corrections.length > 0),
   };
 }

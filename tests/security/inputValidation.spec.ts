@@ -369,6 +369,42 @@ describe("attendance answers odd input with a 400, never a 500", () => {
     expect(res.status).toBe(400);
   });
 
+  const ADD = { kind: "ADD_PUNCH", times: ["17:00"] };
+  const DAYS = [{ pin: "1", date: "2026-12-01" }];
+  it.each([
+    ["nothing", {}],
+    ["an array", []],
+    ["a NUL in the reason", { days: DAYS, reason: "a\0b", change: ADD }],
+    ["a NUL in a PIN", { days: [{ pin: "\0", date: "2026-12-01" }], reason: "x", change: ADD }],
+    ["year 0", { days: [{ pin: "1", date: "0000-01-01" }], reason: "x", change: ADD }],
+    ["a time that isn't one", { days: DAYS, reason: "x", change: { ...ADD, times: ["25:00"] } }],
+    ["a change nobody knows", { days: DAYS, reason: "x", change: { kind: "DELETE_ALL" } }],
+    ["a punch outside any calendar", { days: DAYS, reason: "x", change: { kind: "IGNORE_PUNCH", time: 1e300 } }],
+    [
+      "more hours than a day has",
+      { days: DAYS, reason: "x", change: { kind: "SET_RESULT", result: "PRESENT", hours: 25, overtimeHours: null } },
+    ],
+    ["too many days", { days: Array(501).fill(DAYS[0]), reason: "x", change: ADD }],
+    ["a reason as long as a book", { days: DAYS, reason: "x".repeat(201), change: ADD }],
+  ])("POST /attendance/corrections with %s", async (_what, body) => {
+    const send = (req: request.Test) => req.set("Cookie", adminA.cookie).send(body);
+    const res = await send(request(app).post("/api/admin/attendance/corrections"));
+    expect([400, 404], JSON.stringify(res.body)).toContain(res.status);
+  });
+
+  it("corrections with odd ids, PINs and dates", async () => {
+    const corrections = "/api/admin/attendance/corrections";
+    const send = (req: request.Test) => req.set("Cookie", adminA.cookie);
+    expect((await send(request(app).get(`${corrections}/day?pin=%00&date=2026-12-01`))).status).toBe(400);
+    expect((await send(request(app).get(`${corrections}/day?pin=1&date=0000-01-01`))).status).toBe(400);
+    expect((await send(request(app).get(`${corrections}/day?pin[a]=1&date=2026-12-01`))).status).toBe(400);
+    expect((await send(request(app).delete(`${corrections}/%00`))).status).toBe(404);
+    for (const body of [{ ids: ["\0"] }, { ids: [] }, { ids: "x" }, { ids: ["x"], note: "\0" }]) {
+      const res = await send(request(app).post(`${corrections}/decide`)).send({ approve: true, note: null, ...body });
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+  });
+
   it("shift changes with odd PINs, ids and dates", async () => {
     const people = "/api/admin/attendance/people";
     const send = (req: request.Test) => req.set("Cookie", adminA.cookie);

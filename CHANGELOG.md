@@ -12,6 +12,30 @@ backward-compatible features, PATCH for backward-compatible fixes.
 > **2.3.0** onward, every change that lands gets its own version bump and
 > its own entry here, in the same commit as the change itself.
 
+## [2.29.0] - 2026-12-25
+
+### Added
+
+- **Correcting attendance by hand.** Every day on the Attendance page can be
+  opened to add a missed punch, ignore a wrong one, or set the day's result
+  with the hours and overtime that count. Each correction needs a reason and
+  keeps who made it. It can be undone, and the day's history keeps that too.
+  The punches from the device are never changed.
+- **Several days at once.** Tick rows to give them the same correction, for
+  instance after the device was off. Days it doesn't fit are left alone and
+  listed with the reason.
+- **Requests from managers.** A manager can ask for a correction for people in
+  their own groups. It changes nothing until an admin approves it under
+  **Requests**, where it can also be rejected with a note.
+- People page: **Correct attendance**, also for someone who has never punched.
+- The Result filter finds corrected days and days with a request waiting. The
+  downloads have a column with the corrections, or their number per person.
+
+### Changed
+
+- On the Attendance page, the buttons at the end of a row stay in view when the
+  table is wider than the screen.
+
 ## [2.28.0] - 2026-12-25
 
 ### Changed

@@ -63,6 +63,12 @@ export const PROTECTED_ENDPOINTS: Endpoint[] = [
   { method: "get", path: `/api/admin/attendance/people/${PLACEHOLDER}` },
   { method: "post", path: `/api/admin/attendance/people/${PLACEHOLDER}/changes` },
   { method: "delete", path: `/api/admin/attendance/people/${PLACEHOLDER}/changes/${PLACEHOLDER}` },
+  // corrections.ts
+  { method: "get", path: "/api/admin/attendance/corrections" },
+  { method: "get", path: "/api/admin/attendance/corrections/day" },
+  { method: "post", path: "/api/admin/attendance/corrections" },
+  { method: "delete", path: `/api/admin/attendance/corrections/${PLACEHOLDER}` },
+  { method: "post", path: "/api/admin/attendance/corrections/decide" },
   // people.ts
   { method: "get", path: "/api/admin/people" },
   { method: "post", path: "/api/admin/people" },

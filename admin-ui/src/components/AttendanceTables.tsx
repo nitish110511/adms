@@ -1,10 +1,10 @@
-import { ReactNode, useRef, useState } from "react";
-import { CalendarClock, Download, List } from "lucide-react";
+import { Fragment, ReactNode, useRef, useState } from "react";
+import { CalendarClock, Download, List, Pencil } from "lucide-react";
 import { api, AttendanceDay, AttendanceQuery, AttendanceSummary, AttendanceTotals } from "../api";
 import { SortState, useDataTable } from "../hooks/useDataTable";
-import { formatClock, formatDateOnly } from "../utils/dateFormat";
-import { formatMinutes, statusInfo, weekdayOf } from "../utils/attendance";
-import DataTable, { Column } from "./DataTable";
+import { formatClock } from "../utils/dateFormat";
+import { describeCorrection, formatDay, formatMinutes, isNextDay, statusInfo } from "../utils/attendance";
+import DataTable, { Column, Selection } from "./DataTable";
 import IconButton from "./IconButton";
 
 export interface PersonRef {
@@ -36,7 +36,9 @@ function AttendanceTable<T extends PersonRef>({
   version,
   controls,
   onSummary,
+  selection,
 }: Pick<Props, "filters" | "version" | "controls" | "onSummary"> & {
+  selection?: Selection;
   view: "days" | "totals";
   load: (query: AttendanceQuery) => Promise<{ rows: T[]; total: number; summary: AttendanceSummary }>;
   defaultSort: SortState;
@@ -60,7 +62,7 @@ function AttendanceTable<T extends PersonRef>({
   });
 
   return (
-    <div className={view === "totals" ? "wrap-headers" : undefined}>
+    <div className={view === "totals" ? "sticky-end wrap-headers" : "sticky-end"}>
       {table.error && <div className="error-banner">{table.error}</div>}
       <DataTable
         columns={columns}
@@ -78,6 +80,7 @@ function AttendanceTable<T extends PersonRef>({
         searchValue={table.searchInput}
         onSearchChange={table.setSearchInput}
         searchPlaceholder="Search PIN or name…"
+        selection={selection}
         toolbar={
           <>
             {controls}
@@ -116,14 +119,51 @@ function personColumns<T extends PersonRef & { group: string | null; level: stri
   ];
 }
 
+// What the day's punches are, with those added or ignored by hand marked.
+function Punches({ day }: { day: AttendanceDay }) {
+  const byHand = new Map(day.corrections.flatMap((c) => (c.kind === "SET_RESULT" ? [] : [[c.time, c] as const])));
+  const ignored = Array.from(byHand.values()).flatMap((c) => (c.kind === "IGNORE_PUNCH" ? [c.time] : []));
+  return (
+    <span className="muted">
+      {[...day.punches, ...ignored]
+        .sort((a, b) => a - b)
+        .map((t, i) => {
+          const c = byHand.get(t);
+          return (
+            <Fragment key={t}>
+              {i > 0 && " · "}
+              {c ? (
+                <span className={c.kind === "ADD_PUNCH" ? "by-hand" : "struck"} title={`${c.reason} (${c.by})`}>
+                  {time(t)}
+                </span>
+              ) : (
+                time(t)
+              )}
+            </Fragment>
+          );
+        })}
+    </span>
+  );
+}
+
+// Identifies a row among the days, also for selecting several.
+export const dayId = (d: { pin: string; date: string }) => `${d.pin} ${d.date}`;
+export const parseDayId = (id: string) => ({ pin: id.slice(0, -11), date: id.slice(-10) });
+
 // One row per person per day.
-export function AttendanceDaysTable({ showGroup, onChangeShift, ...rest }: Props) {
+export function AttendanceDaysTable({
+  showGroup,
+  onChangeShift,
+  onCorrect,
+  correctLabel,
+  ...rest
+}: Props & { onCorrect: (day: AttendanceDay) => void; correctLabel: string; selection: Selection }) {
   const columns: Column<AttendanceDay>[] = [
     {
       key: "date",
       header: "Date",
       sortable: true,
-      render: (d) => `${weekdayOf(d.date)} ${formatDateOnly(d.date, { utc: true })}`,
+      render: (d) => formatDay(d.date),
     },
     ...personColumns<AttendanceDay>(showGroup),
     {
@@ -144,9 +184,7 @@ export function AttendanceDaysTable({ showGroup, onChangeShift, ...rest }: Props
       render: (d) => (
         <>
           {d.lastOut !== null && time(d.lastOut)}
-          {d.lastOut !== null && new Date(d.lastOut).toISOString().slice(0, 10) > d.date && (
-            <span className="cell-note">next day</span>
-          )}
+          {d.lastOut !== null && isNextDay(d.lastOut, d.date) && <span className="cell-note">next day</span>}
           {d.earlyMinutes !== null && <span className="cell-note warn">{formatMinutes(d.earlyMinutes)} early</span>}
         </>
       ),
@@ -174,9 +212,18 @@ export function AttendanceDaysTable({ showGroup, onChangeShift, ...rest }: Props
               {info.label}
             </span>
             {d.status === "HOLIDAY" && <span className="cell-note">{d.holidayName}</span>}
-            {d.dayOff !== null && d.punches.length > 0 && (
+            {d.dayOff !== null && !["WEEKLY_OFF", "HOLIDAY", "ABSENT"].includes(d.status) && (
               <span className="cell-note">on a {d.dayOff === "HOLIDAY" ? "holiday" : "weekly off"}</span>
             )}
+            {d.corrections.length > 0 && (
+              <span
+                className="cell-note"
+                title={d.corrections.map((c) => `${describeCorrection(c)}: ${c.reason} (${c.by})`).join("\n")}
+              >
+                corrected
+              </span>
+            )}
+            {d.waiting > 0 && <span className="cell-note warn">request waiting</span>}
           </>
         );
       },
@@ -185,20 +232,19 @@ export function AttendanceDaysTable({ showGroup, onChangeShift, ...rest }: Props
       key: "punches",
       header: "All punches",
       cellClassName: "num",
-      render: (d) => <span className="muted">{d.punches.map(time).join(" · ")}</span>,
+      render: (d) => <Punches day={d} />,
     },
-    ...(onChangeShift
-      ? [
-          {
-            key: "actions",
-            header: "",
-            cellClassName: "actions-cell",
-            render: (d: AttendanceDay) => (
-              <IconButton icon={CalendarClock} label="Change shift" onClick={() => onChangeShift(d)} />
-            ),
-          },
-        ]
-      : []),
+    {
+      key: "actions",
+      header: "",
+      cellClassName: "actions-cell",
+      render: (d) => (
+        <>
+          <IconButton icon={Pencil} label={correctLabel} onClick={() => onCorrect(d)} />
+          {onChangeShift && <IconButton icon={CalendarClock} label="Change shift" onClick={() => onChangeShift(d)} />}
+        </>
+      ),
+    },
   ];
 
   return (
@@ -211,7 +257,7 @@ export function AttendanceDaysTable({ showGroup, onChangeShift, ...rest }: Props
       }}
       defaultSort={{ sortBy: "date", sortDir: "desc" }}
       columns={columns}
-      rowKey={(d) => `${d.pin} ${d.date}`}
+      rowKey={dayId}
     />
   );
 }

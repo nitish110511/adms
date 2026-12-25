@@ -92,9 +92,10 @@ reading it all.
   silently dropped, not 500'd. A COMPANY_ADMIN with no company must never be
   treated as "no filter" (a past cross-company leak, 2.0.4).
 - `MANAGER` (2.27.0) sees only the attendance of their groups
-  (`admin_user_groups`), read-only. `requireAdminAuth` refuses them, so new
-  routes are closed by default; a route mounted with `requireSignIn` must limit
-  them with `managedGroupIds()`. No groups means nobody, never "no filter".
+  (`admin_user_groups`), and can request corrections to it but not make them.
+  `requireAdminAuth` refuses them, so new routes are closed by default; a route
+  mounted with `requireSignIn` must limit them with `managedGroupIds()`. No
+  groups means nobody, never "no filter".
   Not to be confused with `Person.level`, which grants nothing.
 - Company slugs are immutable after creation (changing one orphans devices'
   configured URLs), looked up case-insensitively, and reserved words
@@ -159,6 +160,12 @@ reading it all.
 - Shift changes are dated: never overwrite the shift of past days.
 - `punchTime` holds the device's wall clock in UTC fields; "now" must be in the
   same encoding (`zonedWallClockNow`).
+- **Corrections** (`attendance_corrections`, 2.29.0) are the only way to change
+  attendance by hand. Never edit or insert `punch_records` for it. Approved ones
+  are applied in `calculate.ts`; rows are never deleted or rewritten, only their
+  `status` moves on, because the table is the audit trail. All writes go through
+  `corrections.ts` and `oneAtATime()`: a queue within the process, so waiting
+  ones hold no database connection, and an advisory lock between processes.
 - `PlatformSettings.punchRetentionDays` (null = same as `dataRetentionDays`)
   applies to punches only.
 

@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CalendarClock, Pencil, RefreshCw, UserPlus, Users } from "lucide-react";
+import { CalendarCheck, CalendarClock, Pencil, RefreshCw, UserPlus, Users } from "lucide-react";
 import { api, ApiError, AttendanceShift, ListedPerson, PeopleList, PersonGroup } from "../api";
 import BulkPeopleDrawer, { BulkAction } from "../components/BulkPeopleDrawer";
 import type { PageCompany } from "../components/CompanyPage";
 import DataTable, { Column } from "../components/DataTable";
+import DayDrawer from "../components/DayDrawer";
 import GroupsDrawer from "../components/GroupsDrawer";
 import IconButton from "../components/IconButton";
 import PersonDrawer from "../components/PersonDrawer";
 import PersonShiftDrawer from "../components/PersonShiftDrawer";
 import { useDataTable } from "../hooks/useDataTable";
 import { useSelection } from "../hooks/useSelection";
+import { localDate } from "../utils/attendance";
 import { formatDateTime } from "../utils/dateFormat";
 import { deviceState, LEVELS } from "../utils/people";
 
@@ -26,6 +28,7 @@ export default function People({ company }: { company: PageCompany }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ListedPerson | "new" | null>(null);
   const [changingShift, setChangingShift] = useState<ListedPerson | null>(null);
+  const [correcting, setCorrecting] = useState<ListedPerson | null>(null);
   const [editingGroups, setEditingGroups] = useState(false);
   const [bulk, setBulk] = useState<BulkAction | null>(null);
   const { selected, toggle, toggleAll, clear } = useSelection();
@@ -147,6 +150,7 @@ export default function People({ company }: { company: PageCompany }) {
         <>
           <IconButton icon={Pencil} label="Edit" onClick={() => setEditing(p)} />
           <IconButton icon={CalendarClock} label="Change shift" onClick={() => setChangingShift(p)} />
+          <IconButton icon={CalendarCheck} label="Correct attendance" onClick={() => setCorrecting(p)} />
         </>
       ),
     },
@@ -284,6 +288,16 @@ export default function People({ company }: { company: PageCompany }) {
           person={changingShift}
           onClose={() => setChangingShift(null)}
           onChanged={reload}
+        />
+      )}
+      {correcting && (
+        <DayDrawer
+          companyId={companyId}
+          person={correcting}
+          date={localDate(new Date())}
+          isManager={false}
+          onClose={() => setCorrecting(null)}
+          onChanged={() => {}}
         />
       )}
       {editingGroups && (

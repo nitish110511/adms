@@ -310,6 +310,86 @@ export interface AttendanceDay {
   status: AttendanceStatus;
   dayOff: "WEEKLY_OFF" | "HOLIDAY" | null;
   holidayName: string | null;
+  // Changes made by hand that apply, newest first.
+  corrections: AppliedCorrection[];
+  // Requests for this day that nobody has decided yet.
+  waiting: number;
+}
+
+export type SetResult = "PRESENT" | "HALF_DAY" | "ABSENT" | "WEEKLY_OFF";
+
+export type AppliedCorrection = {
+  id: string;
+  date: string;
+  reason: string;
+  by: string;
+  // Set when it began as a manager's request.
+  approvedBy: string | null;
+} & (
+  | { kind: "ADD_PUNCH" | "IGNORE_PUNCH"; time: number }
+  | { kind: "SET_RESULT"; result: SetResult; hours: number | null; overtimeMinutes: number | null }
+);
+
+// One line in the history of corrections and requests.
+export interface CorrectionRecord {
+  id: string;
+  pin: string;
+  date: string;
+  kind: AppliedCorrection["kind"];
+  time: number | null;
+  result: SetResult | null;
+  hours: number | null;
+  overtimeMinutes: number | null;
+  reason: string;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "WITHDRAWN" | "UNDONE";
+  requestedBy: string;
+  requestedAt: string;
+  // Null when an admin made the correction directly.
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  closedBy: string | null;
+  closedAt: string | null;
+}
+
+export interface CorrectionRequest extends CorrectionRecord {
+  name: string | null;
+  group: string | null;
+  // For one that waits: the day as it is without it.
+  day: { status: AttendanceStatus; punches: number[] } | null;
+}
+
+export interface AttendanceDayDetail {
+  pin: string;
+  name: string | null;
+  date: string;
+  // Null while they aren't tracked.
+  shift: { name: string; hours: number } | null;
+  // Punches from start up to end belong to this day.
+  start: number;
+  end: number;
+  // A punch without a device was added by hand.
+  punches: { time: number; device: string | null; state: "COUNTED" | "REPEATED" | "IGNORED" }[];
+  // Null when the day isn't in the list, e.g. before their first punch.
+  row: Omit<AttendanceDay, "group" | "level" | "waiting"> | null;
+  // Why nothing can be corrected on it, if so.
+  closed: string | null;
+  history: CorrectionRecord[];
+}
+
+// Times of day are "HH:MM". Null hours: what each person's own shift comes to.
+export type CorrectionChange =
+  | { kind: "ADD_PUNCH"; times: string[] }
+  | { kind: "IGNORE_PUNCH"; time: number }
+  | { kind: "SET_RESULT"; result: SetResult; hours: number | null; overtimeHours: number | null };
+
+export interface CorrectionRefusal {
+  // The request, when deciding.
+  id?: string;
+  pin: string;
+  name: string | null;
+  date: string;
+  problem: string;
 }
 
 export interface AttendanceTotals {
@@ -329,6 +409,7 @@ export interface AttendanceTotals {
   earlyDays: number;
   overtimeHours: number;
   hours: number;
+  correctedDays: number;
 }
 
 export interface AttendanceQuery extends TableParams {
@@ -344,6 +425,8 @@ export interface AttendanceQuery extends TableParams {
 export interface AttendanceSummary {
   // For the whole selection, whatever the status filter says.
   counts: Record<AttendanceStatus, number>;
+  // Requests that wait, whatever the dates.
+  waiting: number;
   punchesKeptDays: number;
 }
 
@@ -592,6 +675,26 @@ export const api = {
     del<{ person: AttendancePerson }>(
       `/attendance/people/${encodeURIComponent(pin)}/changes/${id}${buildQuery({ companyId })}`
     ),
+
+  getAttendanceDay: (companyId: string, pin: string, date: string) =>
+    get<{ day: AttendanceDayDetail }>(`/attendance/corrections/day${buildQuery({ companyId, pin, date })}`),
+  // An admin's applies at once. A manager's is a request.
+  addCorrections: (
+    companyId: string,
+    data: { days: { pin: string; date: string }[]; reason: string; change: CorrectionChange }
+  ) => post<{ saved: number; refused: CorrectionRefusal[] }>("/attendance/corrections", { companyId, ...data }),
+  // An admin undoes a correction, a manager withdraws a request of their own.
+  takeBackCorrection: (companyId: string, id: string) =>
+    del<{ ok: true }>(`/attendance/corrections/${id}${buildQuery({ companyId })}`),
+  listCorrectionRequests: (companyId: string) =>
+    get<{ requests: CorrectionRequest[] }>(`/attendance/corrections${buildQuery({ companyId })}`),
+  decideRequests: (companyId: string, ids: string[], approve: boolean, note: string | null) =>
+    post<{ decided: number; refused: CorrectionRefusal[] }>("/attendance/corrections/decide", {
+      companyId,
+      ids,
+      approve,
+      note,
+    }),
 
   listPeople: (params: { companyId: string; groupId?: string; level?: string } & TableParams) =>
     get<PeopleList>(`/people${buildQuery({ ...params })}`),

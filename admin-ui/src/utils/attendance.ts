@@ -1,4 +1,5 @@
-import type { AttendanceStatus } from "../api";
+import type { AppliedCorrection, AttendanceStatus, CorrectionRecord, SetResult } from "../api";
+import { formatClock, formatDateOnly } from "./dateFormat";
 
 // In the order they're shown and offered as a filter.
 export const ATTENDANCE_STATUSES: { id: AttendanceStatus; label: string; badge: string; hint: string }[] = [
@@ -21,8 +22,29 @@ export const ATTENDANCE_STATUSES: { id: AttendanceStatus; label: string; badge: 
 
 export const statusInfo = (id: AttendanceStatus) => ATTENDANCE_STATUSES.find((s) => s.id === id)!;
 
+// What a day can be set to by hand.
+export const SET_RESULTS: SetResult[] = ["PRESENT", "HALF_DAY", "ABSENT", "WEEKLY_OFF"];
+
 export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export const weekdayOf = (date: string) => WEEKDAYS[new Date(date).getUTCDay()];
+
+export const formatDay = (date: string) => `${weekdayOf(date)} ${formatDateOnly(date, { utc: true })}`;
+
+// Whether a time falls on the calendar day after the one it counts for, as the
+// end of a night shift does.
+export const isNextDay = (time: number, date: string) => new Date(time).toISOString().slice(0, 10) > date;
+
+// What a correction does, whether it is asked for, made or undone.
+export function describeCorrection(c: AppliedCorrection | CorrectionRecord): string {
+  if (c.kind === "SET_RESULT") {
+    const parts = [`Set to ${statusInfo(c.result!).label.toLowerCase()}`];
+    if (c.hours !== null) parts.push(`${c.hours.toFixed(2)} hours`);
+    if (c.overtimeMinutes) parts.push(`of which ${formatMinutes(c.overtimeMinutes)} overtime`);
+    return parts.join(", ");
+  }
+  const time = `${formatClock(c.time!, { utc: true })}${isNextDay(c.time!, c.date) ? " the next day" : ""}`;
+  return c.kind === "ADD_PUNCH" ? `Add a punch at ${time}` : `Ignore the punch at ${time}`;
+}
 
 export function formatMinutes(minutes: number): string {
   if (minutes < 60) return `${minutes} min`;

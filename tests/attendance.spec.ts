@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { attendanceDays, CompanyRules, Person, plannedMinutes, Shift, totalsFor } from "../src/attendance/calculate";
+import {
+  attendanceDays,
+  CompanyRules,
+  Correction,
+  Person,
+  plannedMinutes,
+  SetResult,
+  Shift,
+  totalsFor,
+} from "../src/attendance/calculate";
 
 const at = (text: string) => Date.parse(`${text.replace(" ", "T")}:00Z`);
 const m = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
@@ -39,8 +48,10 @@ function days(punches: string[], options: Partial<Person> & { from?: string; to?
       name: "Ravi",
       punches: times,
       firstPunch: at("2026-12-01 07:00"),
+      firstCorrected: null,
       now: at("2026-12-31 12:00"),
       shiftChanges: [],
+      corrections: [],
       ...person,
     },
     r,
@@ -242,6 +253,106 @@ describe("changing shift", () => {
   });
 });
 
+describe("corrections", () => {
+  const made = { id: "c", reason: "Forgot", by: "hr@example.test", approvedBy: null };
+  const punch = (kind: "ADD_PUNCH" | "IGNORE_PUNCH", time: string, date = time.slice(0, 10)): Correction => ({
+    ...made,
+    kind,
+    date,
+    time: at(time),
+  });
+  const set = (date: string, result: SetResult, hours: number | null = null, overtimeMinutes: number | null = null) =>
+    ({ ...made, kind: "SET_RESULT", date, result, hours, overtimeMinutes }) satisfies Correction;
+
+  it("fills in a missed punch, and keeps who did it with the day", () => {
+    const added = punch("ADD_PUNCH", "2026-12-14 17:30");
+    const d = one(["2026-12-14 07:00"], { corrections: [added] });
+    expect(d).toMatchObject({ status: "PRESENT", hours: 8.5, lastOut: at("2026-12-14 17:30"), corrections: [added] });
+    expect(one(["2026-12-14 07:00"]).corrections).toEqual([]);
+  });
+
+  it("leaves out a punch made by mistake", () => {
+    const d = one(["2026-12-14 07:00", "2026-12-14 12:10", "2026-12-14 17:30"], {
+      corrections: [punch("IGNORE_PUNCH", "2026-12-14 12:10")],
+    });
+    expect(d).toMatchObject({ status: "PRESENT", hours: 8.5 });
+    expect(d.punches).toEqual([at("2026-12-14 07:00"), at("2026-12-14 17:30")]);
+  });
+
+  it("lets the real punch repeat an added one, when it arrives after all", () => {
+    const corrections = [punch("ADD_PUNCH", "2026-12-14 17:30")];
+    expect(one(["2026-12-14 07:00", "2026-12-14 17:33"], { corrections }).hours).toBe(8.5);
+    // Further off it is a third punch, and says so.
+    expect(one(["2026-12-14 07:00", "2026-12-14 18:10"], { corrections }).status).toBe("MISSING_PUNCH");
+  });
+
+  it("puts a punch after midnight on the night it belongs to", () => {
+    const rows = days(["2026-12-14 19:00", "2026-12-15 19:00", "2026-12-16 07:00"], {
+      rules: { ...rules, defaultShift: night },
+      to: "2026-12-15",
+      corrections: [punch("ADD_PUNCH", "2026-12-15 07:00", "2026-12-14")],
+    });
+    expect(rows.map((d) => [d.date, d.status, d.corrections.length])).toEqual([
+      ["2026-12-14", "PRESENT", 1],
+      ["2026-12-15", "PRESENT", 0],
+    ]);
+  });
+
+  it("sets a whole day's result, whatever the punches say", () => {
+    // Out for the company all day.
+    expect(one([], { corrections: [set("2026-12-14", "PRESENT", 8.5)] })).toMatchObject({
+      status: "PRESENT",
+      hours: 8.5,
+      overtimeMinutes: null,
+    });
+    // Late with a good reason, and only one hour of overtime agreed.
+    const d = one(["2026-12-14 08:00", "2026-12-14 20:30"], { corrections: [set("2026-12-14", "PRESENT", 9.5, 60)] });
+    expect(d).toMatchObject({ status: "PRESENT", hours: 9.5, overtimeMinutes: 60, lateMinutes: null });
+    expect(d.punches).toHaveLength(2);
+    expect(one(["2026-12-14 07:00"], { corrections: [set("2026-12-14", "ABSENT")] })).toMatchObject({
+      status: "ABSENT",
+      hours: null,
+    });
+  });
+
+  it("uses the newest result when a day was set twice", () => {
+    const corrections = [set("2026-12-14", "HALF_DAY", 4), set("2026-12-14", "PRESENT", 8.5)];
+    expect(one([], { corrections }).status).toBe("HALF_DAY");
+  });
+
+  it("starts someone who never punched at their first corrected day", () => {
+    const rows = days([], {
+      to: "2026-12-17",
+      firstPunch: null,
+      firstCorrected: "2026-12-15",
+      corrections: [set("2026-12-15", "PRESENT", 8.5)],
+    });
+    expect(rows.map((d) => [d.date, d.status])).toEqual([
+      ["2026-12-15", "PRESENT"],
+      ["2026-12-16", "ABSENT"],
+      ["2026-12-17", "ABSENT"],
+    ]);
+    expect(days([], { firstPunch: null })).toEqual([]);
+  });
+
+  it("counts a day set by hand in the totals", () => {
+    // Monday off in exchange for Sunday, when they were out without punching.
+    const rows = days(["2026-12-15 07:00", "2026-12-15 17:30"], {
+      to: "2026-12-20",
+      corrections: [set("2026-12-14", "WEEKLY_OFF"), set("2026-12-20", "PRESENT", 8.5, 30)],
+    });
+    expect(totalsFor(rows)).toMatchObject({
+      present: 2,
+      absent: 4,
+      daysOff: 1,
+      workedOnDayOff: 1,
+      hours: 17,
+      overtimeHours: 0.5,
+      correctedDays: 2,
+    });
+  });
+});
+
 describe("totals", () => {
   it("adds up finished days and leaves today out", () => {
     const rows = days(
@@ -269,6 +380,7 @@ describe("totals", () => {
       earlyDays: 1,
       overtimeHours: 1.5,
       hours: 24.5,
+      correctedDays: 0,
     });
   });
 });

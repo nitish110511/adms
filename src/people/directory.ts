@@ -33,7 +33,8 @@ export interface DirectoryDevice {
 
 export interface DirectoryFilter {
   companyId: string;
-  pin?: string;
+  // Only these people.
+  pins?: string[];
   // Only these groups. Null stands for people without one.
   groupIds?: (string | null)[];
 }
@@ -45,7 +46,7 @@ export const comparePins = (a: { pin: string }, b: { pin: string }) =>
 // The people are by PIN.
 export async function loadDirectory({
   companyId,
-  pin,
+  pins,
   groupIds,
 }: DirectoryFilter): Promise<{ devices: DirectoryDevice[]; people: Map<string, DirectoryPerson> }> {
   const devices = (
@@ -58,18 +59,19 @@ export async function loadDirectory({
   }));
   const deviceById = new Map(devices.map((d) => [d.id, d]));
   const deviceId = { in: devices.map((d) => d.id) };
+  const pin = pins && { in: pins };
 
   const [spans, onDevices, entered] = await Promise.all([
     prisma.punchRecord.groupBy({
       by: ["deviceId", "devicePin"],
-      where: { deviceId, ...(pin ? { devicePin: pin } : {}) },
+      where: { deviceId, devicePin: pin },
       _min: { punchTime: true },
       _max: { punchTime: true, receivedAt: true },
     }),
     // Oldest first, so the most recently reported name wins below.
-    prisma.deviceUser.findMany({ where: { deviceId, ...(pin ? { pin } : {}) }, orderBy: { updatedAt: "asc" } }),
+    prisma.deviceUser.findMany({ where: { deviceId, pin }, orderBy: { updatedAt: "asc" } }),
     prisma.person.findMany({
-      where: { companyId, ...(pin ? { pin } : {}) },
+      where: { companyId, pin },
       include: { group: { select: { id: true, name: true } } },
     }),
   ]);

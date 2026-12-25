@@ -1,15 +1,27 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Settings2, X } from "lucide-react";
-import { api, AttendanceQuery, AttendanceSettings, AttendanceShift, AttendanceSummary, PersonGroup } from "../api";
+import { Inbox, Settings2, X } from "lucide-react";
+import {
+  api,
+  AttendanceDay,
+  AttendanceQuery,
+  AttendanceSettings,
+  AttendanceShift,
+  AttendanceSummary,
+  PersonGroup,
+} from "../api";
 import { useAuth } from "../context/AuthContext";
 import { formatDateOnly } from "../utils/dateFormat";
 import { ATTENDANCE_STATUSES, localDate, periods, WEEKDAYS } from "../utils/attendance";
-import { AttendanceDaysTable, AttendanceTotalsTable, PersonRef } from "../components/AttendanceTables";
+import { AttendanceDaysTable, AttendanceTotalsTable, parseDayId, PersonRef } from "../components/AttendanceTables";
 import AttendanceSettingsDrawer from "../components/AttendanceSettingsDrawer";
+import BulkCorrectionDrawer from "../components/BulkCorrectionDrawer";
 import type { PageCompany } from "../components/CompanyPage";
 import DateField from "../components/DateField";
+import DayDrawer from "../components/DayDrawer";
 import PersonShiftDrawer from "../components/PersonShiftDrawer";
+import RequestsDrawer from "../components/RequestsDrawer";
+import { useSelection } from "../hooks/useSelection";
 
 function describeShift(s: AttendanceShift): string {
   const parts = [`${s.start} to ${s.end}`];
@@ -30,7 +42,11 @@ export default function Attendance({ company }: { company: PageCompany }) {
   const [summary, setSummary] = useState<AttendanceSummary | null>(null);
   const [editingRules, setEditingRules] = useState(false);
   const [person, setPerson] = useState<PersonRef | null>(null);
+  const [correcting, setCorrecting] = useState<AttendanceDay | null>(null);
+  const [correctingSelected, setCorrectingSelected] = useState<{ pin: string; date: string }[] | null>(null);
+  const [showingRequests, setShowingRequests] = useState(false);
   const [version, setVersion] = useState(0);
+  const { selected, toggle, toggleAll, clear } = useSelection();
 
   const presets = useMemo(() => periods(), []);
   const view = params.get("view") === "totals" ? "totals" : "days";
@@ -40,6 +56,8 @@ export default function Attendance({ company }: { company: PageCompany }) {
   const pin = params.get("pin") ?? "";
   const groupId = params.get("groupId") ?? "";
   const period = presets.find((p) => p.from === from && p.to === to);
+
+  const reload = () => setVersion((v) => v + 1);
 
   function set(changes: Record<string, string>) {
     const next = new URLSearchParams(params);
@@ -69,6 +87,10 @@ export default function Attendance({ company }: { company: PageCompany }) {
     to,
     status: view === "days" ? status || undefined : undefined,
   };
+
+  // Rows a filter hides must not be corrected along with the ones in view.
+  const shownRows = JSON.stringify([filters, view]);
+  useEffect(clear, [shownRows, clear]);
 
   const keptSince = summary && localDate(new Date(Date.now() - summary.punchesKeptDays * 24 * 60 * 60 * 1000));
   const counts = summary ? ATTENDANCE_STATUSES.filter((s) => summary.counts[s.id] > 0) : [];
@@ -102,6 +124,11 @@ export default function Attendance({ company }: { company: PageCompany }) {
           </button>
         </span>
       )}
+      {selected.size > 0 && (
+        <button type="button" className="btn" onClick={() => setCorrectingSelected(Array.from(selected, parseDayId))}>
+          {isManager ? "Request a correction" : "Correct"} for {selected.size} selected
+        </button>
+      )}
     </>
   );
   const tableProps = {
@@ -117,11 +144,17 @@ export default function Attendance({ company }: { company: PageCompany }) {
     <div>
       <div className="toolbar">
         <h2 style={{ margin: 0 }}>Attendance</h2>
-        {!isManager && (
-          <button type="button" className="btn" disabled={!settings} onClick={() => setEditingRules(true)}>
-            <Settings2 size={14} aria-hidden /> Shifts &amp; rules
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="btn" onClick={() => setShowingRequests(true)}>
+            <Inbox size={14} aria-hidden /> Requests
+            {summary && summary.waiting > 0 && <span className="count">{summary.waiting}</span>}
           </button>
-        )}
+          {!isManager && (
+            <button type="button" className="btn" disabled={!settings} onClick={() => setEditingRules(true)}>
+              <Settings2 size={14} aria-hidden /> Shifts &amp; rules
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="filters">
@@ -169,6 +202,8 @@ export default function Attendance({ company }: { company: PageCompany }) {
                   {s.label}
                 </option>
               ))}
+              <option value="CORRECTED">Corrected by hand</option>
+              <option value="WAITING">Request waiting</option>
             </select>
           </div>
         )}
@@ -205,7 +240,12 @@ export default function Attendance({ company }: { company: PageCompany }) {
         {view === "totals" ? (
           <AttendanceTotalsTable {...tableProps} onShowDays={(p) => set({ view: "", status: "", pin: p.pin })} />
         ) : (
-          <AttendanceDaysTable {...tableProps} />
+          <AttendanceDaysTable
+            {...tableProps}
+            selection={{ selected, toggle, toggleAll }}
+            correctLabel={isManager ? "Request a correction" : "Correct"}
+            onCorrect={setCorrecting}
+          />
         )}
       </div>
 
@@ -216,17 +256,37 @@ export default function Attendance({ company }: { company: PageCompany }) {
           onClose={() => setEditingRules(false)}
           onSaved={(saved) => {
             setSettings(saved);
-            setVersion((v) => v + 1);
+            reload();
           }}
         />
       )}
       {person && (
-        <PersonShiftDrawer
+        <PersonShiftDrawer companyId={companyId} person={person} onClose={() => setPerson(null)} onChanged={reload} />
+      )}
+      {correcting && (
+        <DayDrawer
           companyId={companyId}
-          person={person}
-          onClose={() => setPerson(null)}
-          onChanged={() => setVersion((v) => v + 1)}
+          person={correcting}
+          date={correcting.date}
+          isManager={isManager}
+          onClose={() => setCorrecting(null)}
+          onChanged={reload}
         />
+      )}
+      {correctingSelected && (
+        <BulkCorrectionDrawer
+          companyId={companyId}
+          days={correctingSelected}
+          isManager={isManager}
+          onClose={() => setCorrectingSelected(null)}
+          onSaved={() => {
+            clear();
+            reload();
+          }}
+        />
+      )}
+      {showingRequests && (
+        <RequestsDrawer companyId={companyId} onClose={() => setShowingRequests(false)} onChanged={reload} />
       )}
     </div>
   );

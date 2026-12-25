@@ -8,7 +8,7 @@ import { comparePins, DirectoryDevice, DirectoryPerson, loadDirectory } from "..
 import { devicePeople, loadFromDevices, removeFromDevices, sendToDevices, syncStates } from "../people/deviceSync";
 import { requireAdminAuth } from "../middleware/requireAdminAuth";
 import { dataTableQuerySchema } from "../utils/datatable";
-import { idSchema, isoDateSchema, managedGroupIds, nameSchema, oneCompany } from "./requests";
+import { idSchema, invalid, isoDateSchema, managedGroupIds, nameSchema, oneCompany } from "./requests";
 
 // People and groups, always for one company at a time.
 export const peopleRouter = Router();
@@ -21,13 +21,6 @@ const levelSchema = z.enum(["WORKER", "MANAGER"]);
 const devicesSchema = z.array(idSchema).max(200);
 
 const today = (timezone: string) => isoDate(zonedWallClockNow(timezone).getTime());
-
-function invalid(res: Response, error: z.ZodError) {
-  const issue = error.issues[0];
-  // Our own messages stand alone; the built-in ones need to say which field.
-  const text = issue.code === "too_small" || issue.code === "invalid_string" ? issue.message : null;
-  res.status(400).json({ error: text ?? `Invalid ${issue.path.join(".") || "request"}`, details: error.flatten() });
-}
 
 // A group or shift id from a request, checked to be this company's own.
 async function belongs(res: Response, companyId: string, ids: { groupId?: string | null; shiftId?: string | null }) {
@@ -120,7 +113,7 @@ peopleRouter.post("/", async (req, res) => {
   const companyId = await oneCompany(req, res, parsed.data.companyId);
   if (!companyId || !(await belongs(res, companyId, { groupId, shiftId }))) return;
 
-  const { devices, people } = await loadDirectory({ companyId, pin });
+  const { devices, people } = await loadDirectory({ companyId, pins: [pin] });
   const taken = people.get(pin);
   if (taken) {
     const owner = taken.name ? `already belongs to ${taken.name}` : "is already in use";
@@ -161,14 +154,14 @@ peopleRouter.patch("/:pin", async (req, res) => {
   const data = { name: name && name !== person.deviceName ? name : null, groupId, level };
   const where = { companyId, pin: person.pin };
   await prisma.person.upsert({ where: { companyId_pin: where }, update: data, create: { ...where, ...data } });
-  const { devices, people } = await loadDirectory({ companyId, pin: person.pin });
+  const { devices, people } = await loadDirectory({ companyId, pins: [person.pin] });
   const sent = await sendToDevices(own(devices, deviceIds), Array.from(people.values()));
   res.json({ sent });
 });
 
 async function findPerson(req: Request, res: Response, companyId: string): Promise<DirectoryPerson | null> {
   const pin = idSchema.safeParse(req.params.pin);
-  const { people } = pin.success ? await loadDirectory({ companyId, pin: pin.data }) : { people: null };
+  const { people } = pin.success ? await loadDirectory({ companyId, pins: [pin.data] }) : { people: null };
   const person = people?.get(pin.data ?? "");
   if (person) return person;
   res.status(404).json({ error: "Person not found" });
@@ -176,7 +169,7 @@ async function findPerson(req: Request, res: Response, companyId: string): Promi
 }
 
 // For undoing a mistake. Someone with punches would come straight back into
-// the list, and their attendance is worth keeping.
+// the list, and attendance is worth keeping, also when it was entered by hand.
 peopleRouter.delete("/:pin", async (req, res) => {
   const companyId = await oneCompany(req, res, req.query.companyId);
   if (!companyId) return;
@@ -187,6 +180,12 @@ peopleRouter.delete("/:pin", async (req, res) => {
     return;
   }
   const { pin } = person;
+  if (await prisma.attendanceCorrection.count({ where: { companyId, pin, status: "APPROVED" } })) {
+    res.status(400).json({
+      error: "They have attendance entered by hand, so they can't be removed. Change their shift to Not tracked.",
+    });
+    return;
+  }
   const manages = await prisma.deviceUser.findFirst({
     where: { pin, device: { companyId }, privilege: { gt: 0 } },
     include: { device: { select: { label: true, serialNumber: true } } },
@@ -200,6 +199,8 @@ peopleRouter.delete("/:pin", async (req, res) => {
   await prisma.$transaction([
     prisma.person.deleteMany({ where: { companyId, pin } }),
     prisma.shiftAssignment.deleteMany({ where: { companyId, pin } }),
+    // Whoever gets this PIN next must not find their requests.
+    prisma.attendanceCorrection.deleteMany({ where: { companyId, pin } }),
   ]);
   res.json({ ok: true });
 });

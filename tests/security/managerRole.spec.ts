@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import { prisma } from "../../src/db/client";
-import { PROTECTED_ENDPOINTS } from "../helpers/protectedEndpoints";
+import { PLACEHOLDER, PROTECTED_ENDPOINTS } from "../helpers/protectedEndpoints";
 import {
   app,
   cleanupAll,
@@ -13,8 +13,9 @@ import {
   TestCompany,
 } from "../helpers/securityTestApp";
 
-// A manager signs in to see the attendance of their own groups. Everything else
-// has to stay closed to them, including whatever is added later.
+// A manager signs in to see the attendance of their own groups, and to ask for
+// corrections to it. Everything else has to stay closed to them, including
+// whatever is added later.
 
 let companyA: TestCompany;
 let companyB: TestCompany;
@@ -93,11 +94,15 @@ describe("what a manager can't open", () => {
     "patch /api/admin/auth/me/password",
     "get /api/admin/attendance",
     "get /api/admin/attendance/export",
+    "get /api/admin/attendance/corrections",
+    "get /api/admin/attendance/corrections/day",
+    "post /api/admin/attendance/corrections",
+    `delete /api/admin/attendance/corrections/${PLACEHOLDER}`,
     "get /api/admin/groups",
   ];
   const closed = PROTECTED_ENDPOINTS.filter((e) => !OPEN.includes(`${e.method} ${e.path}`));
 
-  it("is everything but five addresses", () => {
+  it("is everything but nine addresses", () => {
     expect(PROTECTED_ENDPOINTS.length - closed.length).toBe(OPEN.length);
   });
 

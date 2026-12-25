@@ -53,7 +53,8 @@ walks through the whole process below.
 5. **Set up attendance** (optional). In **Attendance → Shifts & rules**, enter
    your shift times, weekly off and holidays. On the **People** page, give
    everyone a name and a group, or add new people and send them to the device.
-   Managers can get their own sign-in under **Admin Users**.
+   Managers can get their own sign-in under **Admin Users**. Missed punches are
+   corrected by hand on the Attendance page; managers can request it.
 
 That's it — punches now show up in **Punch Records** and flow to your webhook.
 

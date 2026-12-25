@@ -482,11 +482,11 @@ punches, and sends `DATA DELETE USERINFO PIN=…` to the devices that have them.
 ### Managers
 
 An admin user with the role **Manager** (Admin Users > New admin user) sees one
-page: the attendance of the groups chosen for them, with the download. They can't
-change anything. Everything else answers 403, because `requireAdminAuth` refuses
-managers and only the routes mounted with `requireSignIn` let them in. Their
-groups are read on every request, so a change applies at once. A manager whose
-groups were all removed sees nobody.
+page: the attendance of the groups chosen for them, with the download. They can
+request corrections to it, but not make them (see below). Everything else answers
+403, because `requireAdminAuth` refuses managers and only the routes mounted with
+`requireSignIn` let them in. Their groups are read on every request, so a change
+applies at once. A manager whose groups were all removed sees nobody.
 
 Company admins can add managers for their own company, change their groups, reset
 their password and delete them.
@@ -523,6 +523,37 @@ that person from a date on and leaves the days before it alone. Until a company
 saves its own rules, the page uses one day shift (07:00 to 17:30, break 13:00
 to 15:00, Sunday off) and says so.
 
+### Correcting attendance
+
+The pencil in a row of the Attendance page opens that day, with its punches and
+everything that was ever changed on it. Three things can be done, always with a
+reason:
+
+- **Add a punch** that was missed, by its time. On a night shift, a morning time
+  is the next day's.
+- **Ignore a punch** made by mistake.
+- **Set the result** of the whole day: present, half day, absent or weekly off,
+  with the hours and overtime that count. This replaces what the punches come to,
+  for instance for someone who worked elsewhere. A later one replaces it.
+
+Punch records are never changed. Corrections are kept beside them
+(`attendance_corrections`) and applied when attendance is calculated
+(`src/attendance/corrections.ts`), so **Undo** brings the day back exactly as it
+was. Nothing is deleted: undone, rejected and withdrawn ones stay in the day's
+history with who did what and when. Corrected days are marked in the list, can be
+filtered, and carry the reason in the download. They aren't sent to webhooks.
+
+Tick several rows to correct them together, for instance after the device was
+off. Days it doesn't fit are left as they are and listed, such as people whose
+punches are already complete. Someone without a single punch isn't on the
+Attendance page: use **Correct attendance** in their row on the People page.
+
+**Requests.** What a manager enters is a request. It changes nothing until a
+company or super admin approves it under **Requests** on the Attendance page.
+It is checked again at that moment, so one that no longer fits (the real punch
+arrived after all) can only be rejected. A manager can withdraw their own request
+until it is decided, and sees the decisions of the last 30 days.
+
 ### Deleting records
 
 Punch Records, Failed Webhooks, Raw Data Dump, and Raw Request Log all
@@ -541,8 +572,8 @@ platform-wide (one value, applies across every company). Default:
 **30 days**. In scope: punch/attendance records (and their cascaded
 webhook delivery history), Raw Data Dump entries, Raw Request Log
 entries, Unregistered Devices ping history, and device command history.
-Companies, devices, names, shifts, and admin accounts are never touched,
-regardless of age, with one exception: a public signup still unverified after
+Companies, devices, names, shifts, corrections, and admin accounts are never
+touched, regardless of age, with one exception: a public signup still unverified after
 48 hours (every admin unverified, no devices) is deleted whole.
 
 **Keep punches for** on the same card gives punches their own period. The

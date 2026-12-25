@@ -19,7 +19,18 @@ export const isoDateSchema = z
 // break in a name would end a field in a device command or a spreadsheet.
 const noControl = (v: string) => !/\p{Cc}/u.test(v);
 export const idSchema = z.string().min(1).max(50).refine(noControl);
-export const nameSchema = (max: number) => z.string().trim().min(1, "Fill in the name").max(max).refine(noControl);
+export const textSchema = (max: number, missing: string) =>
+  z.string().trim().min(1, missing).max(max).refine(noControl);
+export const nameSchema = (max: number) => textSchema(max, "Fill in the name");
+export const clockSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a 24-hour time such as 07:00");
+
+export function invalid(res: Response, error: z.ZodError) {
+  const issue = error.issues[0];
+  // Our own messages stand alone; the built-in ones need to say which field.
+  const ours = issue.code === "too_small" || issue.code === "invalid_string" || issue.code === "custom";
+  const text = ours && issue.message !== "Invalid input" ? issue.message : null;
+  res.status(400).json({ error: text ?? `Invalid ${issue.path.join(".") || "request"}`, details: error.flatten() });
+}
 
 // The groups a manager sees, or undefined for an admin, who sees everyone. Read
 // on every request, so a change applies at once and not at the next sign-in.

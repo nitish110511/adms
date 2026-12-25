@@ -3,13 +3,14 @@ import { z } from "zod";
 import { prisma } from "../db/client";
 import { requireAdminAuth } from "../middleware/requireAdminAuth";
 import { comparePins, loadDirectory } from "../people/directory";
-import { idSchema, isoDateSchema, managedGroupIds, nameSchema, oneCompany } from "./requests";
+import { clockSchema, idSchema, isoDateSchema, managedGroupIds, nameSchema, oneCompany } from "./requests";
 import { dataTableQuerySchema, SortDir } from "../utils/datatable";
 import { getOrCreatePlatformSettings } from "../utils/retention";
 import {
   AttendanceStatus,
   AttendanceTotals,
   breakOffsets,
+  Correction,
   DAY,
   endOffset,
   isoDate,
@@ -17,6 +18,7 @@ import {
   Shift,
   totalsFor,
 } from "../attendance/calculate";
+import { countWaiting } from "../attendance/corrections";
 import { AttendanceRow, loadAttendance, loadRules, TooManyPunchesError } from "../attendance/data";
 
 export const attendanceRouter = Router();
@@ -57,7 +59,8 @@ const listQuerySchema = dataTableQuerySchema.extend({
   groupId: idSchema.optional(),
   from: isoDateSchema,
   to: isoDateSchema,
-  status: z.enum(STATUSES).optional(),
+  // Or days changed by hand, or with a request that waits.
+  status: z.enum([...STATUSES, "CORRECTED", "WAITING"]).optional(),
   view: z.enum(["days", "totals"]).default("days"),
 });
 type ListQuery = z.infer<typeof listQuerySchema>;
@@ -65,6 +68,8 @@ type ListQuery = z.infer<typeof listQuerySchema>;
 interface Loaded {
   query: ListQuery;
   companyId: string;
+  // The groups a manager is limited to.
+  managed: string[] | undefined;
   rows: AttendanceRow[];
 }
 
@@ -95,7 +100,7 @@ async function rowsFor(req: Request, res: Response): Promise<Loaded | null> {
   try {
     rows = await loadAttendance({
       companyId,
-      pin: query.pin,
+      pins: query.pin ? [query.pin] : undefined,
       groupIds: managed ? managed.filter((id) => !asked || asked.includes(id)) : asked,
       from: query.from,
       to: query.to,
@@ -108,13 +113,19 @@ async function rowsFor(req: Request, res: Response): Promise<Loaded | null> {
 
   const term = query.search?.toLowerCase();
   if (term) rows = rows.filter((r) => r.pin.toLowerCase().includes(term) || r.name?.toLowerCase().includes(term));
-  return { query, companyId, rows };
+  return { query, companyId, managed, rows };
+}
+
+function hasStatus(row: AttendanceRow, status: NonNullable<ListQuery["status"]>): boolean {
+  if (status === "CORRECTED") return row.corrections.length > 0;
+  if (status === "WAITING") return row.waiting > 0;
+  return row.status === status;
 }
 
 function dayRows(rows: AttendanceRow[], { status, sortBy, sortDir }: ListQuery): AttendanceRow[] {
   const sign = sortDir === "desc" ? -1 : 1;
   const byDate = (a: AttendanceRow, b: AttendanceRow) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
-  const shown = status ? rows.filter((r) => r.status === status) : [...rows];
+  const shown = status ? rows.filter((r) => hasStatus(r, status)) : [...rows];
   return shown.sort((a, b) =>
     sortBy === "pin"
       ? sign * comparePins(a, b) || -byDate(a, b)
@@ -142,16 +153,21 @@ const page = <T>(rows: T[], q: ListQuery) => rows.slice((q.page - 1) * q.pageSiz
 attendanceRouter.get("/", async (req, res) => {
   const loaded = await rowsFor(req, res);
   if (!loaded) return;
-  const { query, rows } = loaded;
+  const { query, companyId, managed, rows } = loaded;
 
   // Counts ignore the status filter, so they still show the whole picture
   // while one status is picked out.
   const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<AttendanceStatus, number>;
   for (const r of rows) counts[r.status]++;
 
-  const settings = await getOrCreatePlatformSettings(prisma);
+  const [settings, waiting] = await Promise.all([
+    getOrCreatePlatformSettings(prisma),
+    countWaiting(companyId, managed),
+  ]);
   const common = {
     counts,
+    // Requests in the whole company, or a manager's groups, whatever the dates.
+    waiting,
     page: query.page,
     pageSize: query.pageSize,
     // Days older than this have lost their punches.
@@ -178,6 +194,14 @@ const clock = (ms: number | null) => (ms === null ? null : new Date(ms).toISOStr
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const LEVEL_LABELS = { WORKER: "Worker", MANAGER: "Manager" };
 
+function correctionText(c: Correction): string {
+  const what =
+    c.kind === "SET_RESULT"
+      ? `Set to ${STATUS_LABELS[c.result].toLowerCase()}`
+      : `${c.kind === "ADD_PUNCH" ? "Added" : "Ignored"} ${clock(c.time)}`;
+  return `${what}: ${c.reason} (${c.by}${c.approvedBy ? `, approved by ${c.approvedBy}` : ""})`;
+}
+
 type Cell = string | number | null;
 // The columns of a download: each heading with its value.
 type Columns<T> = [string, (row: T, companyName: string) => Cell][];
@@ -200,6 +224,8 @@ const DAY_COLUMNS: Columns<AttendanceRow> = [
   ["Overtime (min)", (d) => d.overtimeMinutes],
   ["Day off", (d) => d.holidayName ?? (d.dayOff === "WEEKLY_OFF" ? "Weekly off" : null)],
   ["All punches", (d) => d.punches.map(clock).join(" ")],
+  // Oldest first, like the history in the panel.
+  ["Corrected", (d) => [...d.corrections].reverse().map(correctionText).join("; ")],
 ];
 
 const TOTALS_COLUMNS: Columns<TotalsRow> = [
@@ -220,6 +246,7 @@ const TOTALS_COLUMNS: Columns<TotalsRow> = [
   ["Early days", (t) => t.earlyDays],
   ["Overtime hours", (t) => t.overtimeHours],
   ["Hours", (t) => t.hours],
+  ["Corrected days", (t) => t.correctedDays],
 ];
 
 function csv<T>(columns: Columns<T>, rows: T[], companyName: string): string {
@@ -289,8 +316,6 @@ attendanceRouter.get("/settings", async (req, res) => {
   if (!companyId) return;
   res.json({ settings: await publicSettings(companyId) });
 });
-
-const clockSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a 24-hour time such as 07:00");
 
 const shiftSchema = z
   .object({
@@ -409,7 +434,7 @@ async function publicPerson(companyId: string, pin: string) {
       orderBy: { fromDate: "asc" },
       include: { shift: { select: { name: true } } },
     }),
-    loadDirectory({ companyId, pin }),
+    loadDirectory({ companyId, pins: [pin] }),
   ]);
   return {
     companyId,

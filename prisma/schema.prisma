@@ -41,6 +41,7 @@ model Company {
   attendanceHolidays AttendanceHoliday[]
   shifts             Shift[]
   shiftAssignments   ShiftAssignment[]
+  corrections        AttendanceCorrection[]
   personGroups       PersonGroup[]
   people             Person[]
 
@@ -360,6 +361,71 @@ model ShiftAssignment {
   @@unique([companyId, pin, fromDate])
   @@index([shiftId])
   @@map("shift_assignments")
+}
+
+enum CorrectionKind {
+  ADD_PUNCH
+  IGNORE_PUNCH
+  // Replaces what the punches of the day come to.
+  SET_RESULT
+}
+
+enum CorrectionResult {
+  PRESENT
+  HALF_DAY
+  ABSENT
+  WEEKLY_OFF
+}
+
+enum CorrectionStatus {
+  // Asked for by a manager. Changes nothing until an admin approves it.
+  PENDING
+  APPROVED
+  REJECTED
+  // Taken back by the manager before it was decided.
+  WITHDRAWN
+  // Was approved, and taken back since.
+  UNDONE
+}
+
+// A change to someone's attendance made by hand. Punch records are never
+// touched: approved corrections are applied on top of them when attendance is
+// calculated. A row is never deleted or rewritten, only its status moves on, so
+// the table is also the record of who changed what, when and why.
+model AttendanceCorrection {
+  id        String         @id @default(cuid())
+  companyId String
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  pin       String
+  // The attendance day it is about. Not always the date of the punch: on a
+  // night shift, a punch after midnight belongs to the day before.
+  date      DateTime       @db.Date
+  kind      CorrectionKind
+  // The punch to add or ignore, encoded like PunchRecord.punchTime.
+  punchTime DateTime?
+
+  // For SET_RESULT, with the hours and overtime that count for the day.
+  result          CorrectionResult?
+  hours           Float?
+  overtimeMinutes Int?
+
+  reason String
+  status CorrectionStatus
+
+  // Email addresses instead of links to the accounts, so this outlives them.
+  requestedBy  String
+  requestedAt  DateTime  @default(now())
+  // Null when an admin made the correction directly.
+  decidedBy    String?
+  decidedAt    DateTime?
+  decisionNote String?
+  // Who withdrew or undid it.
+  closedBy     String?
+  closedAt     DateTime?
+
+  @@index([companyId, pin, date])
+  @@index([companyId, status])
+  @@map("attendance_corrections")
 }
 
 model WebhookDelivery {

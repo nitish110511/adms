@@ -1,8 +1,18 @@
-import { PersonLevel, Prisma } from "@prisma/client";
+import { AttendanceCorrection, PersonLevel, Prisma } from "@prisma/client";
 import { prisma } from "../db/client";
 import { zonedWallClockNow } from "../adms/timezone";
-import { DirectoryFilter, loadDirectory } from "../people/directory";
-import { AttendanceDay, attendanceDays, CompanyRules, DAY, isoDate, Shift, ShiftChange } from "./calculate";
+import { DirectoryFilter, DirectoryPerson, loadDirectory } from "../people/directory";
+import {
+  AttendanceDay,
+  attendanceDays,
+  CompanyRules,
+  Correction,
+  DAY,
+  isoDate,
+  Person,
+  Shift,
+  ShiftChange,
+} from "./calculate";
 
 // Starting values for a company that hasn't saved its own rules yet.
 export const STARTING_SHIFT: Shift = {
@@ -19,8 +29,8 @@ export const STARTING_SHIFT: Shift = {
 };
 export const STARTING_REPEAT_MINUTES = 5;
 
-// Someone with no punch in this long before the range starts is taken to
-// have left, instead of being marked absent for good.
+// Someone with no punch or correction in this long before the range starts is
+// taken to have left, instead of being marked absent for good.
 const SEEN_WITHIN = 30 * DAY;
 // Attendance is worked out in memory; this keeps one request from loading an
 // unreasonable number of punches (roughly 200 people for a year).
@@ -56,10 +66,10 @@ export async function loadRules(companyId: string): Promise<StoredRules> {
 export async function loadShiftChanges(
   companyId: string,
   { shifts }: StoredRules,
-  pin?: string
+  pins?: string[]
 ): Promise<Map<string, ShiftChange[]>> {
   const rows = await prisma.shiftAssignment.findMany({
-    where: { companyId, ...(pin ? { pin } : {}) },
+    where: { companyId, pin: pins && { in: pins } },
     orderBy: { fromDate: "asc" },
   });
   const changes = new Map<string, ShiftChange[]>();
@@ -72,9 +82,12 @@ export async function loadShiftChanges(
   return changes;
 }
 
-export interface AttendanceRow extends AttendanceDay {
-  group: string | null;
-  level: PersonLevel;
+export function toCorrection(row: AttendanceCorrection): Correction {
+  const { id, reason, requestedBy: by, decidedBy: approvedBy } = row;
+  const base = { id, reason, by, approvedBy, date: isoDate(row.date.getTime()) };
+  return row.kind === "SET_RESULT"
+    ? { ...base, kind: row.kind, result: row.result!, hours: row.hours, overtimeMinutes: row.overtimeMinutes }
+    : { ...base, kind: row.kind, time: row.punchTime!.getTime() };
 }
 
 export interface AttendanceRange extends DirectoryFilter {
@@ -83,60 +96,129 @@ export interface AttendanceRange extends DirectoryFilter {
   now?: Date;
 }
 
-// Every person's days in the range, ordered by person and then by date.
-export async function loadAttendance({ from, to, now, ...filter }: AttendanceRange): Promise<AttendanceRow[]> {
-  const { devices, people } = await loadDirectory(filter);
-  if (devices.length === 0) return [];
+export interface LoadedPerson {
+  known: DirectoryPerson;
+  // What the calculation needs, for the days in the range.
+  input: Person;
+  // Their last punch or corrected day. Null for someone with neither.
+  lastSeen: number | null;
+}
+
+// Everyone the filter matches, with their punches and corrections around the
+// range, ready for attendanceDays().
+export async function loadPeople({
+  from,
+  to,
+  now,
+  ...filter
+}: AttendanceRange): Promise<{ rules: StoredRules; people: LoadedPerson[] }> {
+  const { companyId, pins } = filter;
+  const [{ devices, people }, rules] = await Promise.all([loadDirectory(filter), loadRules(companyId)]);
+  // Without a device there is no clock to go by either.
+  if (devices.length === 0) return { rules, people: [] };
 
   // A night shift, or late overtime, reaches past the range on both sides.
   const start = new Date(Date.parse(from) - DAY);
   const end = new Date(Date.parse(to) + 2 * DAY);
+  const deviceIds = devices.map((d) => d.id);
+  const punchTime = { gte: start, lt: end };
+  const pin = pins && { in: pins };
   const punchCount = await prisma.punchRecord.count({
-    where: {
-      deviceId: { in: devices.map((d) => d.id) },
-      punchTime: { gte: start, lt: end },
-      ...(filter.pin ? { devicePin: filter.pin } : {}),
-    },
+    where: { deviceId: { in: deviceIds }, devicePin: pin, punchTime },
   });
   if (punchCount > MAX_PUNCHES) throw new TooManyPunchesError();
 
-  const [punches, rules] = await Promise.all([
+  const approved = { companyId, pin, status: "APPROVED" } satisfies Prisma.AttendanceCorrectionWhereInput;
+  const [punches, shiftChanges, corrections, spans] = await Promise.all([
     // One row per person and device: as separate rows, a year of a large
     // company takes several times the memory.
-    prisma.$queryRaw<{ deviceId: string; devicePin: string; times: Date[] }[]>`
-      SELECT "deviceId", "devicePin", array_agg("punchTime") AS times
+    prisma.$queryRaw<{ devicePin: string; times: Date[] }[]>`
+      SELECT "devicePin", array_agg("punchTime") AS times
       FROM punch_records
-      WHERE "deviceId" IN (${Prisma.join(devices.map((d) => d.id))})
+      WHERE "deviceId" IN (${Prisma.join(deviceIds)})
         AND "punchTime" >= ${start} AND "punchTime" < ${end}
-        ${filter.pin ? Prisma.sql`AND "devicePin" = ${filter.pin}` : Prisma.empty}
+        ${pins ? Prisma.sql`AND "devicePin" IN (${Prisma.join(pins)})` : Prisma.empty}
       GROUP BY "deviceId", "devicePin"`,
-    loadRules(filter.companyId),
+    loadShiftChanges(companyId, rules, pins),
+    prisma.attendanceCorrection.findMany({
+      where: { ...approved, OR: [{ punchTime }, { kind: "SET_RESULT", date: punchTime }] },
+      orderBy: [{ requestedAt: "desc" }, { id: "desc" }],
+    }),
+    prisma.attendanceCorrection.groupBy({ by: ["pin"], where: approved, _min: { date: true }, _max: { date: true } }),
   ]);
-  const shiftChanges = await loadShiftChanges(filter.companyId, rules, filter.pin);
 
   const punchesOf = new Map<string, number[]>();
   for (const { devicePin, times } of punches) {
     punchesOf.set(devicePin, (punchesOf.get(devicePin) ?? []).concat(times.map((t) => t.getTime())));
   }
+  const correctionsOf = new Map<string, Correction[]>();
+  for (const row of corrections) {
+    correctionsOf.set(row.pin, [...(correctionsOf.get(row.pin) ?? []), toCorrection(row)]);
+  }
+  const spanOf = new Map(spans.map((s) => [s.pin, s]));
+
+  return {
+    rules,
+    people: Array.from(people.values(), (known) => {
+      const span = spanOf.get(known.pin);
+      const last = Math.max(known.lastPunch ?? 0, span?._max.date?.getTime() ?? 0);
+      return {
+        known,
+        lastSeen: last || null,
+        input: {
+          pin: known.pin,
+          name: known.name,
+          punches: (punchesOf.get(known.pin) ?? []).sort((a, b) => a - b),
+          corrections: correctionsOf.get(known.pin) ?? [],
+          firstPunch: known.firstPunch,
+          firstCorrected: span ? isoDate(span._min.date!.getTime()) : null,
+          now: zonedWallClockNow(known.timezone, now).getTime(),
+          shiftChanges: shiftChanges.get(known.pin) ?? [],
+        },
+      };
+    }),
+  };
+}
+
+export interface AttendanceRow extends AttendanceDay {
+  group: string | null;
+  level: PersonLevel;
+  // Requests for this day that nobody has decided yet.
+  waiting: number;
+}
+
+// Every person's days in the range, ordered by person and then by date.
+export async function loadAttendance(range: AttendanceRange): Promise<AttendanceRow[]> {
+  const { companyId, pins, from, to } = range;
+  const [{ rules, people }, requests] = await Promise.all([
+    loadPeople(range),
+    prisma.attendanceCorrection.findMany({
+      where: {
+        companyId,
+        pin: pins && { in: pins },
+        status: "PENDING",
+        date: { gte: new Date(from), lte: new Date(to) },
+      },
+      select: { pin: true, date: true },
+    }),
+  ]);
+  const waiting = new Map<string, number>();
+  for (const { pin, date } of requests) {
+    const key = `${pin} ${isoDate(date.getTime())}`;
+    waiting.set(key, (waiting.get(key) ?? 0) + 1);
+  }
 
   const rows: AttendanceRow[] = [];
-  for (const person of people.values()) {
-    const { firstPunch, lastPunch } = person;
-    if (firstPunch === null || lastPunch! < Date.parse(from) - SEEN_WITHIN) continue;
-    const days = attendanceDays(
-      {
-        pin: person.pin,
-        name: person.name,
-        punches: (punchesOf.get(person.pin) ?? []).sort((a, b) => a - b),
-        firstPunch,
-        now: zonedWallClockNow(person.timezone, now).getTime(),
-        shiftChanges: shiftChanges.get(person.pin) ?? [],
-      },
-      rules,
-      from,
-      to
-    );
-    for (const day of days) rows.push({ ...day, group: person.group?.name ?? null, level: person.level });
+  for (const { known, input, lastSeen } of people) {
+    if (lastSeen === null || lastSeen < Date.parse(from) - SEEN_WITHIN) continue;
+    for (const day of attendanceDays(input, rules, from, to)) {
+      rows.push({
+        ...day,
+        group: known.group?.name ?? null,
+        level: known.level,
+        waiting: waiting.get(`${known.pin} ${day.date}`) ?? 0,
+      });
+    }
   }
   return rows;
 }
