@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "../db/client";
 import { resolveCompanyScope } from "../middleware/requireAdminAuth";
 import { comparePins, loadDirectory, personKey } from "../people/directory";
-import { handle, idSchema, isoDateSchema, nameSchema, oneCompany } from "./requests";
+import { idSchema, isoDateSchema, nameSchema, oneCompany } from "./requests";
 import { dataTableQuerySchema, SortDir } from "../utils/datatable";
 import { getOrCreatePlatformSettings } from "../utils/retention";
 import {
@@ -147,36 +147,33 @@ function totalsRows(rows: AttendanceRow[], sortBy: string | undefined, sortDir: 
 
 const page = <T>(rows: T[], q: ListQuery) => rows.slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
 
-attendanceRouter.get(
-  "/",
-  handle(async (req, res) => {
-    const loaded = await rowsFor(req, res);
-    if (!loaded) return;
-    const { query, rows } = loaded;
+attendanceRouter.get("/", async (req, res) => {
+  const loaded = await rowsFor(req, res);
+  if (!loaded) return;
+  const { query, rows } = loaded;
 
-    // Counts ignore the status filter, so they still show the whole picture
-    // while one status is picked out.
-    const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<AttendanceStatus, number>;
-    for (const r of rows) counts[r.status]++;
+  // Counts ignore the status filter, so they still show the whole picture
+  // while one status is picked out.
+  const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<AttendanceStatus, number>;
+  for (const r of rows) counts[r.status]++;
 
-    const settings = await getOrCreatePlatformSettings(prisma);
-    const common = {
-      counts,
-      page: query.page,
-      pageSize: query.pageSize,
-      // Days older than this have lost their punches.
-      punchesKeptDays: settings.punchRetentionDays ?? settings.dataRetentionDays,
-    };
+  const settings = await getOrCreatePlatformSettings(prisma);
+  const common = {
+    counts,
+    page: query.page,
+    pageSize: query.pageSize,
+    // Days older than this have lost their punches.
+    punchesKeptDays: settings.punchRetentionDays ?? settings.dataRetentionDays,
+  };
 
-    if (query.view === "totals") {
-      const totals = totalsRows(rows, query.sortBy, query.sortDir);
-      res.json({ ...common, totals: page(totals, query), total: totals.length });
-      return;
-    }
-    const days = dayRows(rows, query);
-    res.json({ ...common, days: page(days, query), total: days.length });
-  })
-);
+  if (query.view === "totals") {
+    const totals = totalsRows(rows, query.sortBy, query.sortDir);
+    res.json({ ...common, totals: page(totals, query), total: totals.length });
+    return;
+  }
+  const days = dayRows(rows, query);
+  res.json({ ...common, days: page(days, query), total: days.length });
+});
 
 function csvCell(value: string | number | null): string {
   let text = value === null ? "" : String(value);
@@ -241,22 +238,19 @@ function csv<T>(columns: Columns<T>, rows: T[]): string {
 
 // Everything the filters match, for Excel. Same query as the list, without
 // the paging.
-attendanceRouter.get(
-  "/export",
-  handle(async (req, res) => {
-    const loaded = await rowsFor(req, res);
-    if (!loaded) return;
-    const { query, rows } = loaded;
-    const range = query.from === query.to ? query.from : `${query.from}-to-${query.to}`;
-    res.attachment(`attendance-${query.view === "totals" ? "totals-" : ""}${range}.csv`);
-    res.type("text/csv; charset=utf-8");
-    res.send(
-      query.view === "totals"
-        ? csv(TOTALS_COLUMNS, totalsRows(rows, query.sortBy, query.sortDir))
-        : csv(DAY_COLUMNS, dayRows(rows, query))
-    );
-  })
-);
+attendanceRouter.get("/export", async (req, res) => {
+  const loaded = await rowsFor(req, res);
+  if (!loaded) return;
+  const { query, rows } = loaded;
+  const range = query.from === query.to ? query.from : `${query.from}-to-${query.to}`;
+  res.attachment(`attendance-${query.view === "totals" ? "totals-" : ""}${range}.csv`);
+  res.type("text/csv; charset=utf-8");
+  res.send(
+    query.view === "totals"
+      ? csv(TOTALS_COLUMNS, totalsRows(rows, query.sortBy, query.sortDir))
+      : csv(DAY_COLUMNS, dayRows(rows, query))
+  );
+});
 
 // ---- Shifts and rules, one company at a time ----
 
@@ -291,14 +285,11 @@ async function publicSettings(companyId: string) {
   };
 }
 
-attendanceRouter.get(
-  "/settings",
-  handle(async (req, res) => {
-    const companyId = await oneCompany(req, res, req.query.companyId);
-    if (!companyId) return;
-    res.json({ settings: await publicSettings(companyId) });
-  })
-);
+attendanceRouter.get("/settings", async (req, res) => {
+  const companyId = await oneCompany(req, res, req.query.companyId);
+  if (!companyId) return;
+  res.json({ settings: await publicSettings(companyId) });
+});
 
 const clockSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a 24-hour time such as 07:00");
 
@@ -359,58 +350,55 @@ function shiftProblem(shifts: z.infer<typeof shiftSchema>[]): string | null {
   return null;
 }
 
-attendanceRouter.patch(
-  "/settings",
-  handle(async (req, res) => {
-    const parsed = settingsSchema.safeParse(req.body);
-    if (!parsed.success) {
-      const issue = parsed.error.issues.find((i) => i.path.length > 0);
-      res.status(400).json({
-        error: issue ? `${issue.path.join(".")}: ${issue.message}` : "Invalid request",
-        details: parsed.error.flatten(),
-      });
-      return;
-    }
-    const { repeatMinutes, holidays, shifts } = parsed.data;
-    const companyId = await oneCompany(req, res, parsed.data.companyId);
-    if (!companyId) return;
-
-    const problem = shiftProblem(shifts);
-    if (problem) {
-      res.status(400).json({ error: problem });
-      return;
-    }
-    if (new Set(holidays.map((h) => h.date)).size !== holidays.length) {
-      res.status(400).json({ error: "Two holidays have the same date" });
-      return;
-    }
-    const keepIds = shifts.flatMap((s) => (s.id ? [s.id] : []));
-    const own = await prisma.shift.count({ where: { companyId, id: { in: keepIds } } });
-    if (own !== new Set(keepIds).size || keepIds.length !== own) {
-      res.status(400).json({ error: "A shift was removed in the meantime. Reload the page and try again." });
-      return;
-    }
-
-    await prisma.$transaction(async (tx) => {
-      await tx.attendanceSettings.upsert({
-        where: { companyId },
-        update: { repeatMinutes },
-        create: { companyId, repeatMinutes },
-      });
-      await tx.attendanceHoliday.deleteMany({ where: { companyId } });
-      await tx.attendanceHoliday.createMany({
-        data: holidays.map((h) => ({ companyId, date: new Date(h.date), name: h.name })),
-      });
-      // People on a removed shift go back to the one before it, or the default.
-      await tx.shift.deleteMany({ where: { companyId, id: { notIn: keepIds } } });
-      for (const { id, ...data } of shifts) {
-        if (id) await tx.shift.update({ where: { id }, data });
-        else await tx.shift.create({ data: { ...data, companyId } });
-      }
+attendanceRouter.patch("/settings", async (req, res) => {
+  const parsed = settingsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const issue = parsed.error.issues.find((i) => i.path.length > 0);
+    res.status(400).json({
+      error: issue ? `${issue.path.join(".")}: ${issue.message}` : "Invalid request",
+      details: parsed.error.flatten(),
     });
-    res.json({ settings: await publicSettings(companyId) });
-  })
-);
+    return;
+  }
+  const { repeatMinutes, holidays, shifts } = parsed.data;
+  const companyId = await oneCompany(req, res, parsed.data.companyId);
+  if (!companyId) return;
+
+  const problem = shiftProblem(shifts);
+  if (problem) {
+    res.status(400).json({ error: problem });
+    return;
+  }
+  if (new Set(holidays.map((h) => h.date)).size !== holidays.length) {
+    res.status(400).json({ error: "Two holidays have the same date" });
+    return;
+  }
+  const keepIds = shifts.flatMap((s) => (s.id ? [s.id] : []));
+  const own = await prisma.shift.count({ where: { companyId, id: { in: keepIds } } });
+  if (own !== new Set(keepIds).size || keepIds.length !== own) {
+    res.status(400).json({ error: "A shift was removed in the meantime. Reload the page and try again." });
+    return;
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.attendanceSettings.upsert({
+      where: { companyId },
+      update: { repeatMinutes },
+      create: { companyId, repeatMinutes },
+    });
+    await tx.attendanceHoliday.deleteMany({ where: { companyId } });
+    await tx.attendanceHoliday.createMany({
+      data: holidays.map((h) => ({ companyId, date: new Date(h.date), name: h.name })),
+    });
+    // People on a removed shift go back to the one before it, or the default.
+    await tx.shift.deleteMany({ where: { companyId, id: { notIn: keepIds } } });
+    for (const { id, ...data } of shifts) {
+      if (id) await tx.shift.update({ where: { id }, data });
+      else await tx.shift.create({ data: { ...data, companyId } });
+    }
+  });
+  res.json({ settings: await publicSettings(companyId) });
+});
 
 // ---- One person's shift changes ----
 
@@ -439,19 +427,16 @@ async function publicPerson(companyId: string, pin: string) {
   };
 }
 
-attendanceRouter.get(
-  "/people/:pin",
-  handle(async (req, res) => {
-    const pin = idSchema.safeParse(req.params.pin);
-    if (!pin.success) {
-      res.status(400).json({ error: "Invalid PIN" });
-      return;
-    }
-    const companyId = await oneCompany(req, res, req.query.companyId);
-    if (!companyId) return;
-    res.json({ person: await publicPerson(companyId, pin.data) });
-  })
-);
+attendanceRouter.get("/people/:pin", async (req, res) => {
+  const pin = idSchema.safeParse(req.params.pin);
+  if (!pin.success) {
+    res.status(400).json({ error: "Invalid PIN" });
+    return;
+  }
+  const companyId = await oneCompany(req, res, req.query.companyId);
+  if (!companyId) return;
+  res.json({ person: await publicPerson(companyId, pin.data) });
+});
 
 const changeSchema = z.object({
   companyId: idSchema.optional(),
@@ -460,48 +445,42 @@ const changeSchema = z.object({
   shiftId: idSchema.nullable(),
 });
 
-attendanceRouter.post(
-  "/people/:pin/changes",
-  handle(async (req, res) => {
-    const pin = idSchema.safeParse(req.params.pin);
-    const parsed = changeSchema.safeParse(req.body);
-    if (!pin.success || !parsed.success) {
-      res.status(400).json({ error: "Invalid request", details: parsed.success ? undefined : parsed.error.flatten() });
-      return;
-    }
-    const companyId = await oneCompany(req, res, parsed.data.companyId);
-    if (!companyId) return;
-    const { from, shiftId } = parsed.data;
-    if (shiftId && !(await prisma.shift.findFirst({ where: { id: shiftId, companyId }, select: { id: true } }))) {
-      res.status(400).json({ error: "Shift not found" });
-      return;
-    }
-    const fromDate = new Date(from);
-    await prisma.shiftAssignment.upsert({
-      where: { companyId_pin_fromDate: { companyId, pin: pin.data, fromDate } },
-      update: { shiftId },
-      create: { companyId, pin: pin.data, fromDate, shiftId },
-    });
-    res.json({ person: await publicPerson(companyId, pin.data) });
-  })
-);
+attendanceRouter.post("/people/:pin/changes", async (req, res) => {
+  const pin = idSchema.safeParse(req.params.pin);
+  const parsed = changeSchema.safeParse(req.body);
+  if (!pin.success || !parsed.success) {
+    res.status(400).json({ error: "Invalid request", details: parsed.success ? undefined : parsed.error.flatten() });
+    return;
+  }
+  const companyId = await oneCompany(req, res, parsed.data.companyId);
+  if (!companyId) return;
+  const { from, shiftId } = parsed.data;
+  if (shiftId && !(await prisma.shift.findFirst({ where: { id: shiftId, companyId }, select: { id: true } }))) {
+    res.status(400).json({ error: "Shift not found" });
+    return;
+  }
+  const fromDate = new Date(from);
+  await prisma.shiftAssignment.upsert({
+    where: { companyId_pin_fromDate: { companyId, pin: pin.data, fromDate } },
+    update: { shiftId },
+    create: { companyId, pin: pin.data, fromDate, shiftId },
+  });
+  res.json({ person: await publicPerson(companyId, pin.data) });
+});
 
-attendanceRouter.delete(
-  "/people/:pin/changes/:id",
-  handle(async (req, res) => {
-    const pin = idSchema.safeParse(req.params.pin);
-    const id = idSchema.safeParse(req.params.id);
-    if (!pin.success || !id.success) {
-      res.status(400).json({ error: "Invalid request" });
-      return;
-    }
-    const companyId = await oneCompany(req, res, req.query.companyId);
-    if (!companyId) return;
-    const { count } = await prisma.shiftAssignment.deleteMany({ where: { id: id.data, companyId, pin: pin.data } });
-    if (count === 0) {
-      res.status(404).json({ error: "Not found" });
-      return;
-    }
-    res.json({ person: await publicPerson(companyId, pin.data) });
-  })
-);
+attendanceRouter.delete("/people/:pin/changes/:id", async (req, res) => {
+  const pin = idSchema.safeParse(req.params.pin);
+  const id = idSchema.safeParse(req.params.id);
+  if (!pin.success || !id.success) {
+    res.status(400).json({ error: "Invalid request" });
+    return;
+  }
+  const companyId = await oneCompany(req, res, req.query.companyId);
+  if (!companyId) return;
+  const { count } = await prisma.shiftAssignment.deleteMany({ where: { id: id.data, companyId, pin: pin.data } });
+  if (count === 0) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.json({ person: await publicPerson(companyId, pin.data) });
+});

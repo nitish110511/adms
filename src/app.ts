@@ -1,4 +1,5 @@
 import express from "express";
+import "./utils/asyncErrors";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import path from "node:path";

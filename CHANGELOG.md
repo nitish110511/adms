@@ -12,6 +12,15 @@ backward-compatible features, PATCH for backward-compatible fixes.
 > **2.3.0** onward, every change that lands gets its own version bump and
 > its own entry here, in the same commit as the change itself.
 
+## [2.26.1] - 2026-12-25
+
+### Fixed
+
+- One failed database query on any admin page stopped the whole server, device
+  traffic included: opening the panel while PostgreSQL was restarting was
+  enough. Such a request now gets an ordinary error (500) and the server keeps
+  running. Device requests were already protected.
+
 ## [2.26.0] - 2026-12-25
 
 ### Added

@@ -1,18 +1,10 @@
-import { NextFunction, Request, Response } from "express";
+import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../db/client";
 import { isoDate } from "../attendance/calculate";
 import { resolveCompanyScope } from "../middleware/requireAdminAuth";
 
 // Shared by the routes that work on one company's people and attendance.
-
-// Express 4 drops a rejected promise from an async handler, and Node then
-// stops the whole server, device traffic included. This sends the error to
-// errorHandler instead (src/adms/router.ts does the same for devices).
-export const handle =
-  (fn: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response, next: NextFunction) => {
-    fn(req, res).catch(next);
-  };
 
 export const isoDateSchema = z
   .string()

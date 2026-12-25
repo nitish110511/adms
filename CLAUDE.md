@@ -152,8 +152,6 @@ reading it all.
   same encoding (`zonedWallClockNow`).
 - `PlatformSettings.punchRetentionDays` (null = same as `dataRetentionDays`)
   applies to punches only.
-- Admin handlers here go through `handle()`: Express 4 doesn't catch a rejected
-  async handler, and one stops the whole process.
 
 ### People (`src/people`)
 - There is no single table of people: `loadDirectory()` joins `people` (entered
@@ -190,6 +188,8 @@ reading it all.
 ### Security and operations
 - `JWT_SECRET` is required with no fallback (config validates eagerly at import,
   so `worker` also needs it in docker-compose even though it never signs).
+- `utils/asyncErrors.ts` makes Express 4 pass a rejected async handler to
+  `errorHandler`. Without it, one failed query stops the whole process.
 - Shared `errorHandler` passes through well-formed 4xx (malformed JSON, 413) and
   only escalates unexpected errors to 500. A nonexistent but well-formed
   `companyId` (FK `P2003`) must return 400, not 500.
