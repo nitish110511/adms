@@ -1,10 +1,11 @@
 import { FormEvent, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { api, ApiError, PersonGroup } from "../api";
+import type { PageCompany } from "./CompanyPage";
 import IconButton from "./IconButton";
 
 interface Props {
-  companyId: string;
+  company: PageCompany;
   groups: PersonGroup[];
   onClose: () => void;
   onSaved: (groups: PersonGroup[]) => void;
@@ -14,7 +15,7 @@ interface Props {
 type Row = { key: number; id: string | null; name: string; people: number };
 let nextKey = 1;
 
-export default function GroupsDrawer({ companyId, groups, onClose, onSaved }: Props) {
+export default function GroupsDrawer({ company, groups, onClose, onSaved }: Props) {
   const [rows, setRows] = useState<Row[]>(() =>
     groups.length > 0
       ? groups.map((g) => ({ ...g, key: nextKey++ }))
@@ -34,7 +35,7 @@ export default function GroupsDrawer({ companyId, groups, onClose, onSaved }: Pr
     setSaving(true);
     try {
       const { groups: saved } = await api.saveGroups(
-        companyId,
+        company.id,
         rows.map(({ id, name }) => ({ id, name }))
       );
       onSaved(saved);
@@ -48,7 +49,7 @@ export default function GroupsDrawer({ companyId, groups, onClose, onSaved }: Pr
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-drawer" onClick={(e) => e.stopPropagation()}>
-        <h3>Groups</h3>
+        <h3>Groups of {company.name}</h3>
         <p className="muted">Teams, crews or departments. Each person can be in one.</p>
         <form onSubmit={onSubmit}>
           {rows.map((row) => (

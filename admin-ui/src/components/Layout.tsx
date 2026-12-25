@@ -3,6 +3,7 @@ import { NavLink, Outlet, Navigate, useNavigate, useLocation } from "react-route
 import { SETUP_VIDEO_URL } from "../utils/links";
 import { useAuth } from "../context/AuthContext";
 import { getVersion } from "../api";
+import { companyPath, CompanySection, lastCompany } from "../utils/company";
 import { ROLE_LABELS } from "../utils/people";
 
 export default function Layout() {
@@ -32,9 +33,22 @@ export default function Layout() {
   }
   // The server refuses managers everything else; this only spares them the errors.
   const isManager = user.role === "MANAGER";
+  const isSuperAdmin = user.role === "SUPER_ADMIN";
   if (isManager && !["/attendance", "/change-password"].includes(location.pathname)) {
     return <Navigate to="/attendance" replace />;
   }
+
+  // For a super admin, people and attendance are part of a company.
+  const slug = /^\/companies\/([^/]+)\//.exec(location.pathname)?.[1] ?? lastCompany();
+  const companyLinks = (["people", "attendance"] satisfies CompanySection[]).map((section) => (
+    <NavLink
+      key={section}
+      className={({ isActive }) => [isSuperAdmin && "sub", isActive && "active"].filter(Boolean).join(" ")}
+      to={isSuperAdmin && slug ? companyPath(slug, section) : `/${section}`}
+    >
+      {section === "people" ? "People" : "Attendance"}
+    </NavLink>
+  ));
 
   return (
     <div className="app-shell">
@@ -69,17 +83,23 @@ export default function Layout() {
               <NavLink to="/attendance">Attendance</NavLink>
             ) : (
               <>
-                {user.role === "SUPER_ADMIN" && <NavLink to="/companies">Companies</NavLink>}
+                {isSuperAdmin && (
+                  <>
+                    <NavLink to="/companies" end>
+                      Companies
+                    </NavLink>
+                    {companyLinks}
+                  </>
+                )}
                 <NavLink to="/devices">Devices</NavLink>
                 <NavLink to="/unregistered-devices">Unregistered Devices</NavLink>
-                <NavLink to="/people">People</NavLink>
-                <NavLink to="/attendance">Attendance</NavLink>
+                {!isSuperAdmin && companyLinks}
                 <NavLink to="/punch-records">Punch Records</NavLink>
                 <NavLink to="/failed-webhooks">Failed Webhooks</NavLink>
                 <NavLink to="/raw-data">Raw Data Dump</NavLink>
-                {user.role === "SUPER_ADMIN" && <NavLink to="/raw-requests">Raw Request Log</NavLink>}
+                {isSuperAdmin && <NavLink to="/raw-requests">Raw Request Log</NavLink>}
                 <NavLink to="/admin-users">Admin Users</NavLink>
-                {user.role === "SUPER_ADMIN" && <NavLink to="/settings">Settings</NavLink>}
+                {isSuperAdmin && <NavLink to="/settings">Settings</NavLink>}
               </>
             )}
             <NavLink to="/change-password">Change Password</NavLink>

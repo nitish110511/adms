@@ -131,7 +131,7 @@ describe("what a manager sees", () => {
     // Asking for the other company still gives their own.
     expect(await pinsSeen(`&companyId=${companyB.id}`)).toEqual(["1"]);
     const res = await call(manager, "get", `/attendance?${DAY}&companyId=${companyB.id}`);
-    expect(res.body.days[0]).toMatchObject({ name: "Ravi", companyId: companyA.id });
+    expect(res.body.days.map((d: { name: string }) => d.name)).toEqual(["Ravi"]);
   });
 
   it("follows their groups at once, without signing in again", async () => {

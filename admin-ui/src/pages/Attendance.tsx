@@ -1,20 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Settings2, X } from "lucide-react";
-import {
-  api,
-  AttendanceQuery,
-  AttendanceSettings,
-  AttendanceShift,
-  AttendanceSummary,
-  CompanyOption,
-  PersonGroup,
-} from "../api";
+import { api, AttendanceQuery, AttendanceSettings, AttendanceShift, AttendanceSummary, PersonGroup } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { formatDateOnly } from "../utils/dateFormat";
 import { ATTENDANCE_STATUSES, localDate, periods, WEEKDAYS } from "../utils/attendance";
 import { AttendanceDaysTable, AttendanceTotalsTable, PersonRef } from "../components/AttendanceTables";
 import AttendanceSettingsDrawer from "../components/AttendanceSettingsDrawer";
+import type { PageCompany } from "../components/CompanyPage";
 import DateField from "../components/DateField";
 import PersonShiftDrawer from "../components/PersonShiftDrawer";
 
@@ -25,25 +18,19 @@ function describeShift(s: AttendanceShift): string {
   return parts.join(", ");
 }
 
-export default function Attendance() {
+export default function Attendance({ company }: { company: PageCompany }) {
+  const companyId = company.id;
   const { user } = useAuth();
   const isSuperAdmin = user?.role === "SUPER_ADMIN";
   const isManager = user?.role === "MANAGER";
   // Filters live in the address, so a view can be bookmarked or sent on.
   const [params, setParams] = useSearchParams();
-  const [companies, setCompanies] = useState<CompanyOption[] | null>(null);
   const [settings, setSettings] = useState<AttendanceSettings | null>(null);
   const [groups, setGroups] = useState<PersonGroup[]>([]);
   const [summary, setSummary] = useState<AttendanceSummary | null>(null);
   const [editingRules, setEditingRules] = useState(false);
   const [person, setPerson] = useState<PersonRef | null>(null);
   const [version, setVersion] = useState(0);
-
-  useEffect(() => {
-    // A manager has one company and no list to choose from.
-    if (isManager) setCompanies([]);
-    else api.listCompanyOptions().then((r) => setCompanies(r.companies));
-  }, [isManager]);
 
   const presets = useMemo(() => periods(), []);
   const view = params.get("view") === "totals" ? "totals" : "days";
@@ -52,11 +39,6 @@ export default function Attendance() {
   const status = params.get("status") ?? "";
   const pin = params.get("pin") ?? "";
   const groupId = params.get("groupId") ?? "";
-  // With a single company there is nothing to choose.
-  const companyId = isManager
-    ? user.companyId!
-    : params.get("companyId") || (companies?.length === 1 ? companies[0].id : "");
-  const company = companies?.find((c) => c.id === companyId);
   const period = presets.find((p) => p.from === from && p.to === to);
 
   function set(changes: Record<string, string>) {
@@ -69,26 +51,18 @@ export default function Attendance() {
   }
 
   useEffect(() => {
-    setSettings(null);
-    setGroups([]);
-    if (!companyId) return;
-    let stale = false;
     Promise.all([isManager ? null : api.getAttendanceSettings(companyId), api.listGroups(companyId)]).then(
       ([s, g]) => {
-        if (stale) return;
         setSettings(s && s.settings);
         setGroups(g.groups);
       },
       // The table shows its own error; the rules button just stays off.
       () => {}
     );
-    return () => {
-      stale = true;
-    };
   }, [companyId, isManager]);
 
   const filters: AttendanceQuery = {
-    companyId: companyId || undefined,
+    companyId,
     pin: pin || undefined,
     groupId: groupId || undefined,
     from,
@@ -133,8 +107,7 @@ export default function Attendance() {
   const tableProps = {
     filters,
     version,
-    showCompany: isSuperAdmin && !companyId,
-    showGroup: !companyId || groups.length > 0,
+    showGroup: groups.length > 0,
     controls,
     onSummary: setSummary,
     onChangeShift: isManager ? undefined : setPerson,
@@ -145,36 +118,13 @@ export default function Attendance() {
       <div className="toolbar">
         <h2 style={{ margin: 0 }}>Attendance</h2>
         {!isManager && (
-          <button
-            type="button"
-            className="btn"
-            disabled={!settings}
-            title={settings ? undefined : "Choose a company first"}
-            onClick={() => setEditingRules(true)}
-          >
+          <button type="button" className="btn" disabled={!settings} onClick={() => setEditingRules(true)}>
             <Settings2 size={14} aria-hidden /> Shifts &amp; rules
           </button>
         )}
       </div>
 
       <div className="filters">
-        {isSuperAdmin && companies && companies.length > 1 && (
-          <div className="field">
-            <label htmlFor="attendance-company">Company</label>
-            <select
-              id="attendance-company"
-              value={companyId}
-              onChange={(e) => set({ companyId: e.target.value, pin: "", groupId: "" })}
-            >
-              <option value="">All companies</option>
-              {companies.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
         <div className="field">
           <label htmlFor="attendance-period">Period</label>
           <select
@@ -252,21 +202,17 @@ export default function Attendance() {
       )}
 
       <div className="card">
-        {companies &&
-          (view === "totals" ? (
-            <AttendanceTotalsTable
-              {...tableProps}
-              onShowDays={(p) => set({ view: "", status: "", pin: p.pin, companyId: isSuperAdmin ? p.companyId : "" })}
-            />
-          ) : (
-            <AttendanceDaysTable {...tableProps} />
-          ))}
+        {view === "totals" ? (
+          <AttendanceTotalsTable {...tableProps} onShowDays={(p) => set({ view: "", status: "", pin: p.pin })} />
+        ) : (
+          <AttendanceDaysTable {...tableProps} />
+        )}
       </div>
 
       {editingRules && settings && (
         <AttendanceSettingsDrawer
           settings={settings}
-          companyName={isSuperAdmin ? (company?.name ?? null) : null}
+          companyName={company.name!}
           onClose={() => setEditingRules(false)}
           onSaved={(saved) => {
             setSettings(saved);
@@ -275,7 +221,12 @@ export default function Attendance() {
         />
       )}
       {person && (
-        <PersonShiftDrawer person={person} onClose={() => setPerson(null)} onChanged={() => setVersion((v) => v + 1)} />
+        <PersonShiftDrawer
+          companyId={companyId}
+          person={person}
+          onClose={() => setPerson(null)}
+          onChanged={() => setVersion((v) => v + 1)}
+        />
       )}
     </div>
   );

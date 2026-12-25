@@ -1,17 +1,19 @@
 import { Link } from "react-router-dom";
 
 interface Props {
+  companyId: string;
   groups: { id: string; name: string }[];
   chosen: string[];
   onChange: (ids: string[]) => void;
 }
 
 // Checkboxes for the groups a manager sees.
-export default function GroupChoice({ groups, chosen, onChange }: Props) {
+export default function GroupChoice({ companyId, groups, chosen, onChange }: Props) {
   if (groups.length === 0) {
     return (
       <p className="muted">
-        This company has no groups yet. Add them on the <Link to="/people">People</Link> page first.
+        This company has no groups yet. Add them on its <Link to={`/people?companyId=${companyId}`}>People</Link> page
+        first.
       </p>
     );
   }

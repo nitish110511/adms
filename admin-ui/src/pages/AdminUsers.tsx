@@ -257,7 +257,7 @@ export default function AdminUsers() {
           {role === "MANAGER" && groups && (
             <div className="field">
               <label>Groups they see</label>
-              <GroupChoice groups={groups} chosen={groupIds} onChange={setGroupIds} />
+              <GroupChoice companyId={companyId} groups={groups} chosen={groupIds} onChange={setGroupIds} />
             </div>
           )}
           <button className="btn btn-primary" type="submit" disabled={creating}>

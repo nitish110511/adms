@@ -7,12 +7,13 @@ import IconButton from "./IconButton";
 import ShiftChangeFields, { newShiftChange, toApi } from "./ShiftChangeFields";
 
 interface Props {
+  companyId: string;
   person: PersonRef;
   onClose: () => void;
   onChanged: () => void;
 }
 
-export default function PersonShiftDrawer({ person: ref, onClose, onChanged }: Props) {
+export default function PersonShiftDrawer({ companyId, person: ref, onClose, onChanged }: Props) {
   const [person, setPerson] = useState<AttendancePerson | null>(null);
   const [change, setChange] = useState(newShiftChange);
   const [error, setError] = useState<string | null>(null);
@@ -20,10 +21,10 @@ export default function PersonShiftDrawer({ person: ref, onClose, onChanged }: P
 
   useEffect(() => {
     api
-      .getAttendancePerson(ref.companyId, ref.pin)
+      .getAttendancePerson(companyId, ref.pin)
       .then((r) => setPerson(r.person))
       .catch((err) => setError(err instanceof ApiError ? err.message : "Failed to load this person"));
-  }, [ref.companyId, ref.pin]);
+  }, [companyId, ref.pin]);
 
   async function run(action: () => Promise<{ person: AttendancePerson }>) {
     setError(null);
@@ -42,7 +43,7 @@ export default function PersonShiftDrawer({ person: ref, onClose, onChanged }: P
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (await run(() => api.addShiftChange(ref.companyId, ref.pin, toApi(change)))) setChange(newShiftChange());
+    if (await run(() => api.addShiftChange(companyId, ref.pin, toApi(change)))) setChange(newShiftChange());
   }
 
   const defaultShift = person?.shifts.find((s) => s.isDefault);
@@ -74,7 +75,7 @@ export default function PersonShiftDrawer({ person: ref, onClose, onChanged }: P
                     label="Remove this change"
                     variant="danger"
                     disabled={busy}
-                    onClick={() => run(() => api.deleteShiftChange(ref.companyId, ref.pin, c.id))}
+                    onClick={() => run(() => api.deleteShiftChange(companyId, ref.pin, c.id))}
                   />
                 </li>
               ))}

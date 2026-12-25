@@ -12,6 +12,20 @@ backward-compatible features, PATCH for backward-compatible fixes.
 > **2.3.0** onward, every change that lands gets its own version bump and
 > its own entry here, in the same commit as the change itself.
 
+## [2.28.0] - 2026-12-25
+
+### Changed
+
+- **People and Attendance are part of a company, also for a super admin.** They
+  open from the Companies page and sit under it in the menu, with the company's
+  slug in the address: `/admin/companies/<slug>/people` and
+  `/admin/companies/<slug>/attendance`. The company is always named at the top
+  of the page. Attendance no longer has an "All companies" view that mixed the
+  people of several companies in one list.
+- The attendance API needs a `companyId` from a super admin, as the people API
+  already did, and its rows no longer repeat the company. Nothing changes for
+  company admins and managers, who only ever had their own company.
+
 ## [2.27.0] - 2026-12-25
 
 ### Added

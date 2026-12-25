@@ -6,7 +6,7 @@ import IconButton from "./IconButton";
 
 interface Props {
   settings: AttendanceSettings;
-  companyName: string | null;
+  companyName: string;
   onClose: () => void;
   onSaved: (settings: AttendanceSettings) => void;
 }
@@ -93,7 +93,7 @@ export default function AttendanceSettingsDrawer({ settings, companyName, onClos
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-drawer" onClick={(e) => e.stopPropagation()}>
-        <h3>Shifts &amp; rules{companyName ? `: ${companyName}` : ""}</h3>
+        <h3>Shifts &amp; rules of {companyName}</h3>
         <p className="muted">
           Changes here apply to past days too. To move one person to another shift from a date, use Change shift in
           their row instead.

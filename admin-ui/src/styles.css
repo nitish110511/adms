@@ -148,6 +148,8 @@ a:hover { text-decoration: underline; }
   text-decoration: none;
   border-left-color: var(--accent);
 }
+/* Pages that belong to the entry above them. */
+.sidebar nav a.sub { padding: 8px 20px 8px 34px; font-size: 13px; }
 .sidebar .user-info {
   padding: 14px 20px 18px;
   border-top: 1px solid #262b36;
@@ -478,6 +480,11 @@ code.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12
 .pagination-size { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--text-muted); }
 .pagination-size select { width: auto; padding: 4px 6px; }
 .datatable-filter { width: auto; min-width: 140px; }
+
+/* Which company a page shows, above its title. */
+.crumbs { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: var(--text-muted); flex-wrap: wrap; }
+.crumbs strong { color: var(--text); font-weight: 600; }
+.crumbs select { width: auto; max-width: 260px; padding: 4px 8px; font-weight: 600; }
 
 /* ---------- Attendance ---------- */
 

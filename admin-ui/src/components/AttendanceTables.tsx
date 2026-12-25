@@ -8,7 +8,6 @@ import DataTable, { Column } from "./DataTable";
 import IconButton from "./IconButton";
 
 export interface PersonRef {
-  companyId: string;
   pin: string;
   name: string | null;
 }
@@ -17,7 +16,6 @@ interface Props {
   filters: AttendanceQuery;
   // Bumped by the page to reload after a rule or shift change.
   version: number;
-  showCompany: boolean;
   showGroup: boolean;
   // View switch and person filter, shown beside the search box.
   controls: ReactNode;
@@ -95,9 +93,10 @@ function AttendanceTable<T extends PersonRef>({
 
 const time = (ms: number) => formatClock(ms, { utc: true });
 
-function personColumns<
-  T extends PersonRef & { companyName: string; group: string | null; level: string; shift: string },
->({ showCompany, showGroup }: Pick<Props, "showCompany" | "showGroup">, shiftTitle?: string): Column<T>[] {
+function personColumns<T extends PersonRef & { group: string | null; level: string; shift: string }>(
+  showGroup: boolean,
+  shiftTitle?: string
+): Column<T>[] {
   return [
     { key: "pin", header: "PIN", sortable: true, render: (r) => r.pin },
     {
@@ -113,13 +112,12 @@ function personColumns<
     ...(showGroup
       ? [{ key: "group", header: "Group", render: (r: T) => r.group ?? <span className="muted">—</span> }]
       : []),
-    ...(showCompany ? [{ key: "company", header: "Company", render: (r: T) => r.companyName }] : []),
     { key: "shift", header: "Shift", title: shiftTitle, render: (r) => r.shift },
   ];
 }
 
 // One row per person per day.
-export function AttendanceDaysTable({ showCompany, showGroup, onChangeShift, ...rest }: Props) {
+export function AttendanceDaysTable({ showGroup, onChangeShift, ...rest }: Props) {
   const columns: Column<AttendanceDay>[] = [
     {
       key: "date",
@@ -127,7 +125,7 @@ export function AttendanceDaysTable({ showCompany, showGroup, onChangeShift, ...
       sortable: true,
       render: (d) => `${weekdayOf(d.date)} ${formatDateOnly(d.date, { utc: true })}`,
     },
-    ...personColumns<AttendanceDay>({ showCompany, showGroup }),
+    ...personColumns<AttendanceDay>(showGroup),
     {
       key: "in",
       header: "In",
@@ -213,14 +211,13 @@ export function AttendanceDaysTable({ showCompany, showGroup, onChangeShift, ...
       }}
       defaultSort={{ sortBy: "date", sortDir: "desc" }}
       columns={columns}
-      rowKey={(d) => `${d.companyId} ${d.pin} ${d.date}`}
+      rowKey={(d) => `${d.pin} ${d.date}`}
     />
   );
 }
 
 // One row per person, added up over the chosen dates.
 export function AttendanceTotalsTable({
-  showCompany,
   showGroup,
   onChangeShift,
   onShowDays,
@@ -238,7 +235,7 @@ export function AttendanceTotalsTable({
   });
 
   const columns: Column<AttendanceTotals>[] = [
-    ...personColumns<AttendanceTotals>({ showCompany, showGroup }, "Their shift on the last of these days"),
+    ...personColumns<AttendanceTotals>(showGroup, "Their shift on the last of these days"),
     number("present", "Present", "Days with the hours of a full day"),
     number("halfDay", "Half day", "Days with the hours of a half day"),
     number("shortDay", "Short day", "Days they came in for less than a half day"),
@@ -273,7 +270,7 @@ export function AttendanceTotalsTable({
       }}
       defaultSort={{ sortBy: "pin", sortDir: "asc" }}
       columns={columns}
-      rowKey={(t) => `${t.companyId} ${t.pin}`}
+      rowKey={(t) => t.pin}
     />
   );
 }

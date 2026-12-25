@@ -448,10 +448,13 @@ name shows on that PIN's older punches too.
 
 ### People
 
-The **People** page lists everyone in a company. They come from three places
+The **People** page lists everyone in one company. A super admin opens it under
+that company, at `/admin/companies/<slug>/people`; a company admin has only their
+own, at `/admin/people`. People come from three places
 (`src/people/directory.ts`): people an admin entered (`people`), people the
 devices reported (`device_users`), and PINs that have only punched. One PIN in
-one company is one person. Each can have a name, a group (`person_groups`) and a
+one company is one person, and the same PIN in another company is someone else.
+Each can have a name, a group (`person_groups`) and a
 level, worker or manager. The level is information for lists and downloads; it
 changes nothing on the device.
 
@@ -496,8 +499,9 @@ person, not a sign-in.
 The **Attendance** page works out each person's days from their punches every
 time it is opened; nothing is stored, so a late upload or a changed rule shows
 at once. A person is one PIN in one company: the same PIN on two devices of a
-company is the same person. Company admins see their own company, super admins
-can pick one or see all. The calculation is `src/attendance/calculate.ts`.
+company is the same person. The page always shows one company: a super admin
+opens it at `/admin/companies/<slug>/attendance`, everyone else sees their own.
+The calculation is `src/attendance/calculate.ts`.
 
 - **Which day a punch belongs to.** A day starts 3 hours before the person's
   shift, so the morning punch of a night shift counts for the evening it began.

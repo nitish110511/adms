@@ -339,7 +339,7 @@ describe("attendance answers odd input with a 400, never a 500", () => {
     `${RANGE}&view=__proto__`,
   ])("GET /attendance?%s", async (query) => {
     for (const path of ["", "/export"]) {
-      const res = await request(app).get(`/api/admin/attendance${path}?${query}`).set("Cookie", superAdmin.cookie);
+      const res = await request(app).get(`/api/admin/attendance${path}?${query}`).set("Cookie", adminA.cookie);
       expect(res.status).toBe(400);
     }
   });

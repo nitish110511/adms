@@ -2,10 +2,11 @@ import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError, AttendanceShift, ListedPerson, PeopleDevice, PersonGroup, PersonLevel } from "../api";
 import { describeSkipped, LEVELS } from "../utils/people";
+import type { PageCompany } from "./CompanyPage";
 import DeviceChoice from "./DeviceChoice";
 
 interface Props {
-  companyId: string;
+  company: PageCompany;
   // Null to add someone new.
   person: ListedPerson | null;
   nextPin: string | null;
@@ -17,7 +18,7 @@ interface Props {
   onSaved: (message: string | null) => void;
 }
 
-export default function PersonDrawer({ companyId, person, nextPin, devices, groups, shifts, onClose, onSaved }: Props) {
+export default function PersonDrawer({ company, person, nextPin, devices, groups, shifts, onClose, onSaved }: Props) {
   const [pin, setPin] = useState(person?.pin ?? nextPin ?? "");
   const [name, setName] = useState(person?.name ?? "");
   const [groupId, setGroupId] = useState(person?.group?.id ?? "");
@@ -52,8 +53,8 @@ export default function PersonDrawer({ companyId, person, nextPin, devices, grou
     run(async () => {
       const fields = { name, groupId: groupId || null, level, deviceIds };
       const { sent } = person
-        ? await api.updatePerson(companyId, person.pin, fields)
-        : await api.addPerson(companyId, { ...fields, pin, shiftId: shiftId || null });
+        ? await api.updatePerson(company.id, person.pin, fields)
+        : await api.addPerson(company.id, { ...fields, pin, shiftId: shiftId || null });
       onSaved(describeSkipped(sent));
       if (!another) return onClose();
       setAdded(`${name} (PIN ${pin}) was added.`);
@@ -68,7 +69,7 @@ export default function PersonDrawer({ companyId, person, nextPin, devices, grou
     const there = on.length > 0 ? ` They are also deleted from ${on.join(" and ")}, including their face.` : "";
     if (!confirm(`Remove ${person!.name ?? "this person"} (PIN ${person!.pin})?${there}`)) return;
     run(async () => {
-      await api.removePerson(companyId, person!.pin);
+      await api.removePerson(company.id, person!.pin);
       onSaved(null);
       onClose();
     }, "Failed to remove them");
@@ -77,7 +78,7 @@ export default function PersonDrawer({ companyId, person, nextPin, devices, grou
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-drawer" onClick={(e) => e.stopPropagation()}>
-        <h3>{person ? `PIN ${person.pin}` : "Add person"}</h3>
+        <h3>{person ? `PIN ${person.pin}` : `Add person to ${company.name}`}</h3>
         {added && !error && <div className="notice-banner">{added}</div>}
         <form onSubmit={onSubmit}>
           <div className="form-row">

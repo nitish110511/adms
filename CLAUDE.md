@@ -151,8 +151,12 @@ reading it all.
 - Computed from `punch_records` on every request, never stored. `calculate.ts`
   is pure and takes the company's rules; `data.ts` loads them. Rules are in
   `docs/REFERENCE.md`.
-- A person is company + PIN (`ShiftAssignment`), not device + PIN. Shift changes
-  are dated: never overwrite the shift of past days.
+- A person is company + PIN (`ShiftAssignment`), not device + PIN. People and
+  attendance are always for exactly one company: routes get it from
+  `oneCompany()`, and a super admin opens the pages under
+  `/companies/<slug>/…` (`CompanyPage`). Never list people of several companies
+  together.
+- Shift changes are dated: never overwrite the shift of past days.
 - `punchTime` holds the device's wall clock in UTC fields; "now" must be in the
   same encoding (`zonedWallClockNow`).
 - `PlatformSettings.punchRetentionDays` (null = same as `dataRetentionDays`)

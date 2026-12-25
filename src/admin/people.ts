@@ -4,7 +4,7 @@ import { prisma } from "../db/client";
 import { isoDate, shiftOn } from "../attendance/calculate";
 import { loadRules, loadShiftChanges } from "../attendance/data";
 import { zonedWallClockNow } from "../adms/timezone";
-import { comparePins, DirectoryDevice, DirectoryPerson, loadDirectory, personKey } from "../people/directory";
+import { comparePins, DirectoryDevice, DirectoryPerson, loadDirectory } from "../people/directory";
 import { devicePeople, loadFromDevices, removeFromDevices, sendToDevices, syncStates } from "../people/deviceSync";
 import { requireAdminAuth } from "../middleware/requireAdminAuth";
 import { dataTableQuerySchema } from "../utils/datatable";
@@ -72,13 +72,12 @@ peopleRouter.get("/", async (req, res) => {
     .filter((p) => !term || [p.pin, p.name, p.group?.name].some((text) => text?.toLowerCase().includes(term)))
     .sort((a, b) => (sortDir === "desc" ? comparePins(b, a) : comparePins(a, b)));
 
-  const rules = await loadRules([companyId]);
+  const rules = await loadRules(companyId);
   const [changes, syncState, listed] = await Promise.all([
-    loadShiftChanges(rules),
+    loadShiftChanges(companyId, rules),
     syncStates(devices.map((d) => d.id)),
     devicePeople(devices),
   ]);
-  const { defaultShift } = rules.get(companyId)!;
   res.json({
     people: matching.slice((page - 1) * pageSize, page * pageSize).map((p) => ({
       companyId,
@@ -87,7 +86,7 @@ peopleRouter.get("/", async (req, res) => {
       level: p.level,
       group: p.group,
       // Null while they aren't tracked.
-      shift: shiftOn(today(p.timezone), changes.get(personKey(companyId, p.pin)) ?? [], defaultShift)?.name ?? null,
+      shift: shiftOn(today(p.timezone), changes.get(p.pin) ?? [], rules.defaultShift)?.name ?? null,
       lastPunch: p.lastPunch,
       devices: devices
         .map((d) => ({ id: d.id, on: p.deviceIds.has(d.id), sync: syncState(d.id, p.pin) }))
@@ -122,7 +121,7 @@ peopleRouter.post("/", async (req, res) => {
   if (!companyId || !(await belongs(res, companyId, { groupId, shiftId }))) return;
 
   const { devices, people } = await loadDirectory({ companyId, pin });
-  const taken = people.get(personKey(companyId, pin));
+  const taken = people.get(pin);
   if (taken) {
     const owner = taken.name ? `already belongs to ${taken.name}` : "is already in use";
     res.status(409).json({ error: `PIN ${pin} ${owner}` });
@@ -170,7 +169,7 @@ peopleRouter.patch("/:pin", async (req, res) => {
 async function findPerson(req: Request, res: Response, companyId: string): Promise<DirectoryPerson | null> {
   const pin = idSchema.safeParse(req.params.pin);
   const { people } = pin.success ? await loadDirectory({ companyId, pin: pin.data }) : { people: null };
-  const person = people?.get(personKey(companyId, pin.data ?? ""));
+  const person = people?.get(pin.data ?? "");
   if (person) return person;
   res.status(404).json({ error: "Person not found" });
   return null;

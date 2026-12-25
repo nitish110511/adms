@@ -1,13 +1,12 @@
 import { PersonLevel } from "@prisma/client";
 import { prisma } from "../db/client";
 
-// Everyone ADMS knows of. There is no single table for them: a person can be
-// known because an admin added them, because a device reported them, or only
-// because they punched. One PIN in one company is one person, whichever of its
-// devices they use.
+// Everyone ADMS knows of in one company. There is no single table for them: a
+// person can be known because an admin added them, because a device reported
+// them, or only because they punched. One PIN in one company is one person,
+// whichever of its devices they use, and never the same person as that PIN in
+// another company. So nothing here ever mixes companies.
 export interface DirectoryPerson {
-  companyId: string;
-  companyName: string;
   pin: string;
   name: string | null;
   // What the devices call them, when that isn't what an admin entered.
@@ -27,42 +26,32 @@ export interface DirectoryPerson {
 
 export interface DirectoryDevice {
   id: string;
-  companyId: string;
   label: string;
   timezone: string;
   peopleLoadedAt: Date | null;
 }
 
 export interface DirectoryFilter {
-  // Undefined means every company (super admins only - the caller checks).
-  companyId?: string;
+  companyId: string;
   pin?: string;
   // Only these groups. Null stands for people without one.
   groupIds?: (string | null)[];
 }
 
-export const personKey = (companyId: string, pin: string) => `${companyId} ${pin}`;
-
 // PINs are usually numbers: 9 before 10, not after it.
 export const comparePins = (a: { pin: string }, b: { pin: string }) =>
   a.pin.length - b.pin.length || (a.pin < b.pin ? -1 : a.pin > b.pin ? 1 : 0);
 
+// The people are by PIN.
 export async function loadDirectory({
   companyId,
   pin,
   groupIds,
 }: DirectoryFilter): Promise<{ devices: DirectoryDevice[]; people: Map<string, DirectoryPerson> }> {
-  const inCompany = companyId ? { companyId } : {};
   const devices = (
-    await prisma.device.findMany({
-      where: inCompany,
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      include: { company: { select: { name: true } } },
-    })
+    await prisma.device.findMany({ where: { companyId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] })
   ).map((d) => ({
     id: d.id,
-    companyId: d.companyId,
-    companyName: d.company.name,
     label: d.label ?? d.serialNumber,
     timezone: d.timezone,
     peopleLoadedAt: d.peopleLoadedAt,
@@ -80,19 +69,16 @@ export async function loadDirectory({
     // Oldest first, so the most recently reported name wins below.
     prisma.deviceUser.findMany({ where: { deviceId, ...(pin ? { pin } : {}) }, orderBy: { updatedAt: "asc" } }),
     prisma.person.findMany({
-      where: { ...inCompany, ...(pin ? { pin } : {}) },
-      include: { company: { select: { name: true } }, group: { select: { id: true, name: true } } },
+      where: { companyId, ...(pin ? { pin } : {}) },
+      include: { group: { select: { id: true, name: true } } },
     }),
   ]);
 
   const people = new Map<string, DirectoryPerson>();
-  function personAt(company: { id: string; name: string }, personPin: string): DirectoryPerson {
-    const key = personKey(company.id, personPin);
-    let person = people.get(key);
+  function personAt(personPin: string): DirectoryPerson {
+    let person = people.get(personPin);
     if (!person) {
       person = {
-        companyId: company.id,
-        companyName: company.name,
         pin: personPin,
         name: null,
         deviceName: null,
@@ -100,17 +86,17 @@ export async function loadDirectory({
         group: null,
         firstPunch: null,
         lastPunch: null,
-        timezone: devices.find((d) => d.companyId === company.id)?.timezone ?? "UTC",
+        timezone: devices[0]?.timezone ?? "UTC",
         deviceIds: new Set(),
       };
-      people.set(key, person);
+      people.set(personPin, person);
     }
     return person;
   }
 
   for (const span of spans) {
     const device = deviceById.get(span.deviceId)!;
-    const person = personAt({ id: device.companyId, name: device.companyName }, span.devicePin);
+    const person = personAt(span.devicePin);
     const first = span._min.punchTime!.getTime();
     const last = span._max.punchTime!.getTime();
     if (!device.peopleLoadedAt || span._max.receivedAt! > device.peopleLoadedAt) person.deviceIds.add(device.id);
@@ -121,20 +107,19 @@ export async function loadDirectory({
     }
   }
   for (const user of onDevices) {
-    const device = deviceById.get(user.deviceId)!;
-    const person = personAt({ id: device.companyId, name: device.companyName }, user.pin);
-    person.deviceIds.add(device.id);
+    const person = personAt(user.pin);
+    person.deviceIds.add(user.deviceId);
     if (user.name) person.name = person.deviceName = user.name;
   }
   for (const row of entered) {
-    const person = personAt({ id: row.companyId, name: row.company.name }, row.pin);
+    const person = personAt(row.pin);
     if (row.name) person.name = row.name;
     person.level = row.level;
     person.group = row.group;
   }
 
   if (groupIds) {
-    for (const [key, person] of people) if (!groupIds.includes(person.group?.id ?? null)) people.delete(key);
+    for (const { pin, group } of people.values()) if (!groupIds.includes(group?.id ?? null)) people.delete(pin);
   }
   return { devices, people };
 }

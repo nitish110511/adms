@@ -41,7 +41,9 @@ export default function ManagerGroupsDrawer({ manager, onClose, onSaved }: Props
         <h3>Groups</h3>
         <p className="muted">{manager.email} sees the attendance of these groups. A change applies at once.</p>
         <form onSubmit={onSubmit}>
-          {groups && <GroupChoice groups={groups} chosen={chosen} onChange={setChosen} />}
+          {groups && (
+            <GroupChoice companyId={manager.companyId!} groups={groups} chosen={chosen} onChange={setChosen} />
+          )}
           {error && (
             <div className="error-banner" style={{ marginTop: 16 }}>
               {error}

@@ -125,7 +125,6 @@ describe("daily attendance", () => {
       name: "Ravi Kumar",
       status: "PRESENT",
       hours: 8.5,
-      companyId: companyA.id,
     });
     expect(day("2026-11-03", "1")).toMatchObject({ status: "PRESENT", lateMinutes: 25 });
     expect(day("2026-11-04", "1")).toMatchObject({ status: "HALF_DAY", hours: 6 });
@@ -342,10 +341,12 @@ describe("a person's shift changes", () => {
 });
 
 describe("company scope", () => {
+  const names = (rows: { name: string }[]) => Array.from(new Set(rows.map((r) => r.name))).sort();
+
   it("shows a company admin only their own company, whatever they ask for", async () => {
     for (const companyId of [undefined, companyB.id]) {
       const res = await get(adminA, "", { ...WEEK, companyId });
-      expect(new Set(res.body.days.map((d: { companyId: string }) => d.companyId))).toEqual(new Set([companyA.id]));
+      expect(names(res.body.days)).toEqual(["=Sita, Devi", "Ravi Kumar"]);
       const csv = await get(adminA, "/export", { ...WEEK, companyId });
       expect(csv.text).not.toContain("Other Person");
       const settings = await get(adminA, "/settings", { companyId });
@@ -356,21 +357,27 @@ describe("company scope", () => {
     expect((await get(adminA, "", { ...WEEK, search: "Other Person" })).body.total).toBe(0);
   });
 
-  it("lets a super admin see all companies or pick one", async () => {
-    const both = await get(superAdmin, "", { ...WEEK, search: "1", pageSize: "100" });
-    const companies = new Set(both.body.days.map((d: { companyId: string }) => d.companyId));
-    expect(companies.has(companyA.id) && companies.has(companyB.id)).toBe(true);
-    const one = await get(superAdmin, "", { ...WEEK, companyId: companyB.id });
-    expect(one.body.days.every((d: { companyId: string }) => d.companyId === companyB.id)).toBe(true);
-    // The same PIN in two companies stays two people.
-    const totals = await get(superAdmin, "", { ...WEEK, companyId: companyB.id, view: "totals" });
-    expect(totals.body.totals).toMatchObject([{ pin: "1", name: "Other Person", present: 1 }]);
+  it("shows a super admin one company at a time, never people of several together", async () => {
+    // The same PIN in two companies is two people.
+    expect(names((await get(superAdmin, "", { ...WEEK, companyId: companyA.id })).body.days)).toEqual([
+      "=Sita, Devi",
+      "Ravi Kumar",
+    ]);
+    const other = await get(superAdmin, "", { ...WEEK, companyId: companyB.id, view: "totals" });
+    expect(other.body.totals).toMatchObject([{ pin: "1", name: "Other Person", present: 1 }]);
+    const csv = await get(superAdmin, "/export", { ...WEEK, companyId: companyB.id });
+    expect(csv.text).toContain(`,${companyB.name},1,Other Person,`);
+    expect(csv.text).not.toContain("Ravi Kumar");
   });
 
-  it("asks a super admin for a company where one is needed, and rejects one that doesn't exist", async () => {
-    expect((await get(superAdmin, "/settings")).status).toBe(400);
-    expect((await get(superAdmin, "/people/1")).status).toBe(400);
-    expect((await get(superAdmin, "/settings", { companyId: "nope" })).status).toBe(400);
+  it("asks a super admin for a company, and rejects one that doesn't exist", async () => {
+    for (const path of ["", "/export", "/settings", "/people/1"]) {
+      for (const companyId of [undefined, "nope"]) {
+        const res = await get(superAdmin, path, { ...WEEK, companyId });
+        expect(res.status, `${path} ${companyId}`).toBe(400);
+        expect(res.body.error).toMatch(/company/i);
+      }
+    }
     expect(
       (await save(superAdmin, { companyId: "nope", repeatMinutes: 5, holidays: [], shifts: [DAY_SHIFT] })).status
     ).toBe(400);

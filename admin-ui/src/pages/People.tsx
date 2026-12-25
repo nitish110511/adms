@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CalendarClock, Pencil, RefreshCw, UserPlus, Users } from "lucide-react";
-import { api, ApiError, AttendanceShift, CompanyOption, ListedPerson, PeopleList, PersonGroup } from "../api";
+import { api, ApiError, AttendanceShift, ListedPerson, PeopleList, PersonGroup } from "../api";
 import BulkPeopleDrawer, { BulkAction } from "../components/BulkPeopleDrawer";
+import type { PageCompany } from "../components/CompanyPage";
 import DataTable, { Column } from "../components/DataTable";
 import GroupsDrawer from "../components/GroupsDrawer";
 import IconButton from "../components/IconButton";
@@ -16,9 +17,9 @@ import { deviceState, LEVELS } from "../utils/people";
 const POLL_MS = 5000;
 const names = (devices: { label: string }[]) => devices.map((d) => d.label).join(" and ");
 
-export default function People() {
+export default function People({ company }: { company: PageCompany }) {
+  const companyId = company.id;
   const [params, setParams] = useSearchParams();
-  const [companies, setCompanies] = useState<CompanyOption[] | null>(null);
   const [groups, setGroups] = useState<PersonGroup[]>([]);
   const [shifts, setShifts] = useState<AttendanceShift[]>([]);
   const [message, setMessage] = useState<string | null>(null);
@@ -29,12 +30,6 @@ export default function People() {
   const [bulk, setBulk] = useState<BulkAction | null>(null);
   const { selected, toggle, toggleAll, clear } = useSelection();
 
-  useEffect(() => {
-    api.listCompanyOptions().then((r) => setCompanies(r.companies));
-  }, []);
-
-  // People belong to one company, so there is always exactly one chosen.
-  const companyId = params.get("companyId") || companies?.[0]?.id || "";
   const groupId = params.get("groupId") ?? "";
   const level = params.get("level") ?? "";
 
@@ -49,30 +44,19 @@ export default function People() {
     },
     defaultSort: { sortBy: "pin", sortDir: "asc" },
     deps: [companyId, groupId, level],
-    enabled: companyId !== "",
     errorMessage: "Failed to load people",
   });
 
   useEffect(() => {
-    setGroups([]);
-    setShifts([]);
-    setMessage(null);
-    clear();
-    if (!companyId) return;
-    let stale = false;
     Promise.all([api.listGroups(companyId), api.getAttendanceSettings(companyId)]).then(
       ([g, s]) => {
-        if (stale) return;
         setGroups(g.groups);
         setShifts(s.settings.shifts);
       },
       // The table shows its own error.
       () => {}
     );
-    return () => {
-      stale = true;
-    };
-  }, [companyId, clear]);
+  }, [companyId]);
 
   const devices = list?.devices ?? [];
   const unread = devices.filter((d) => d.people === "UNREAD");
@@ -94,7 +78,7 @@ export default function People() {
   }, [waiting, list, reload]);
 
   function setFilter(key: string, value: string) {
-    const next = new URLSearchParams(key === "companyId" ? undefined : params);
+    const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
     setParams(next);
@@ -195,18 +179,6 @@ export default function People() {
       </div>
 
       <div className="filters">
-        {companies && companies.length > 1 && (
-          <div className="field">
-            <label htmlFor="people-company">Company</label>
-            <select id="people-company" value={companyId} onChange={(e) => setFilter("companyId", e.target.value)}>
-              {companies.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
         <div className="field">
           <label htmlFor="people-group">Group</label>
           <select id="people-group" value={groupId} onChange={(e) => setFilter("groupId", e.target.value)}>
@@ -296,7 +268,7 @@ export default function People() {
 
       {editing && list && (
         <PersonDrawer
-          companyId={companyId}
+          company={company}
           person={editing === "new" ? null : editing}
           nextPin={list.nextPin}
           devices={devices}
@@ -307,11 +279,16 @@ export default function People() {
         />
       )}
       {changingShift && (
-        <PersonShiftDrawer person={changingShift} onClose={() => setChangingShift(null)} onChanged={reload} />
+        <PersonShiftDrawer
+          companyId={companyId}
+          person={changingShift}
+          onClose={() => setChangingShift(null)}
+          onChanged={reload}
+        />
       )}
       {editingGroups && (
         <GroupsDrawer
-          companyId={companyId}
+          company={company}
           groups={groups}
           onClose={() => setEditingGroups(false)}
           onSaved={(saved) => {

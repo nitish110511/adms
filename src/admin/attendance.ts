@@ -1,8 +1,8 @@
 import { Request, Response, Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db/client";
-import { requireAdminAuth, resolveCompanyScope } from "../middleware/requireAdminAuth";
-import { comparePins, loadDirectory, personKey } from "../people/directory";
+import { requireAdminAuth } from "../middleware/requireAdminAuth";
+import { comparePins, loadDirectory } from "../people/directory";
 import { idSchema, isoDateSchema, managedGroupIds, nameSchema, oneCompany } from "./requests";
 import { dataTableQuerySchema, SortDir } from "../utils/datatable";
 import { getOrCreatePlatformSettings } from "../utils/retention";
@@ -62,10 +62,16 @@ const listQuerySchema = dataTableQuerySchema.extend({
 });
 type ListQuery = z.infer<typeof listQuerySchema>;
 
+interface Loaded {
+  query: ListQuery;
+  companyId: string;
+  rows: AttendanceRow[];
+}
+
 // Loads the rows a list request asks for, or answers with a 400 and returns
 // null. Rows are worked out from punches, not read from a table, so search,
 // sort and paging happen here instead of in the database.
-async function rowsFor(req: Request, res: Response): Promise<{ query: ListQuery; rows: AttendanceRow[] } | null> {
+async function rowsFor(req: Request, res: Response): Promise<Loaded | null> {
   const parsed = listQuerySchema.safeParse(req.query);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid query", details: parsed.error.flatten() });
@@ -81,13 +87,14 @@ async function rowsFor(req: Request, res: Response): Promise<{ query: ListQuery;
     return null;
   }
 
-  const scope = resolveCompanyScope(req, query.companyId);
+  const companyId = await oneCompany(req, res, query.companyId);
+  if (!companyId) return null;
   const asked = query.groupId ? [query.groupId === "none" ? null : query.groupId] : undefined;
   const managed = await managedGroupIds(req);
   let rows: AttendanceRow[];
   try {
     rows = await loadAttendance({
-      companyId: scope.all ? undefined : scope.companyId,
+      companyId,
       pin: query.pin,
       groupIds: managed ? managed.filter((id) => !asked || asked.includes(id)) : asked,
       from: query.from,
@@ -95,25 +102,14 @@ async function rowsFor(req: Request, res: Response): Promise<{ query: ListQuery;
     });
   } catch (err) {
     if (!(err instanceof TooManyPunchesError)) throw err;
-    res.status(400).json({ error: "Too many punches for one page. Choose one company or fewer days." });
+    res.status(400).json({ error: "Too many punches for one page. Choose fewer days." });
     return null;
   }
 
   const term = query.search?.toLowerCase();
   if (term) rows = rows.filter((r) => r.pin.toLowerCase().includes(term) || r.name?.toLowerCase().includes(term));
-  return { query, rows };
+  return { query, companyId, rows };
 }
-
-const byCompany = (a: AttendanceRow, b: AttendanceRow) =>
-  a.companyName < b.companyName
-    ? -1
-    : a.companyName > b.companyName
-      ? 1
-      : a.companyId < b.companyId
-        ? -1
-        : a.companyId > b.companyId
-          ? 1
-          : 0;
 
 function dayRows(rows: AttendanceRow[], { status, sortBy, sortDir }: ListQuery): AttendanceRow[] {
   const sign = sortDir === "desc" ? -1 : 1;
@@ -121,30 +117,24 @@ function dayRows(rows: AttendanceRow[], { status, sortBy, sortDir }: ListQuery):
   const shown = status ? rows.filter((r) => r.status === status) : [...rows];
   return shown.sort((a, b) =>
     sortBy === "pin"
-      ? sign * comparePins(a, b) || byCompany(a, b) || -byDate(a, b)
-      : (sortBy === "date" ? sign : -1) * byDate(a, b) || byCompany(a, b) || comparePins(a, b)
+      ? sign * comparePins(a, b) || -byDate(a, b)
+      : (sortBy === "date" ? sign : -1) * byDate(a, b) || comparePins(a, b)
   );
 }
 
-type TotalsRow = AttendanceTotals & Pick<AttendanceRow, "companyId" | "companyName" | "group" | "level">;
+type TotalsRow = AttendanceTotals & Pick<AttendanceRow, "group" | "level">;
 
 function totalsRows(rows: AttendanceRow[], sortBy: string | undefined, sortDir: SortDir = "asc"): TotalsRow[] {
   const people = new Map<string, AttendanceRow[]>();
   for (const row of rows) {
-    const key = `${row.companyId} ${row.pin}`;
-    const own = people.get(key);
+    const own = people.get(row.pin);
     if (own) own.push(row);
-    else people.set(key, [row]);
+    else people.set(row.pin, [row]);
   }
   const sign = sortBy === "pin" && sortDir === "desc" ? -1 : 1;
   return Array.from(people.values())
-    .sort(([a], [b]) =>
-      sortBy === "pin" ? sign * comparePins(a, b) || byCompany(a, b) : byCompany(a, b) || comparePins(a, b)
-    )
-    .map((own) => {
-      const { companyId, companyName, group, level } = own[0];
-      return { ...totalsFor(own), companyId, companyName, group, level };
-    });
+    .sort(([a], [b]) => sign * comparePins(a, b))
+    .map((own) => ({ ...totalsFor(own), group: own[0].group, level: own[0].level }));
 }
 
 const page = <T>(rows: T[], q: ListQuery) => rows.slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
@@ -190,12 +180,12 @@ const LEVEL_LABELS = { WORKER: "Worker", MANAGER: "Manager" };
 
 type Cell = string | number | null;
 // The columns of a download: each heading with its value.
-type Columns<T> = [string, (row: T) => Cell][];
+type Columns<T> = [string, (row: T, companyName: string) => Cell][];
 
 const DAY_COLUMNS: Columns<AttendanceRow> = [
   ["Date", (d) => d.date],
   ["Day", (d) => WEEKDAYS[new Date(d.date).getUTCDay()]],
-  ["Company", (d) => d.companyName],
+  ["Company", (_d, companyName) => companyName],
   ["PIN", (d) => d.pin],
   ["Name", (d) => d.name],
   ["Group", (d) => d.group],
@@ -213,7 +203,7 @@ const DAY_COLUMNS: Columns<AttendanceRow> = [
 ];
 
 const TOTALS_COLUMNS: Columns<TotalsRow> = [
-  ["Company", (t) => t.companyName],
+  ["Company", (_t, companyName) => companyName],
   ["PIN", (t) => t.pin],
   ["Name", (t) => t.name],
   ["Group", (t) => t.group],
@@ -232,8 +222,11 @@ const TOTALS_COLUMNS: Columns<TotalsRow> = [
   ["Hours", (t) => t.hours],
 ];
 
-function csv<T>(columns: Columns<T>, rows: T[]): string {
-  const lines = [columns.map(([heading]) => heading), ...rows.map((row) => columns.map(([, value]) => value(row)))];
+function csv<T>(columns: Columns<T>, rows: T[], companyName: string): string {
+  const lines = [
+    columns.map(([heading]) => heading),
+    ...rows.map((row) => columns.map(([, value]) => value(row, companyName))),
+  ];
   // The mark at the start tells Excel the names are UTF-8.
   return `\uFEFF${lines.map((line) => line.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }
@@ -243,14 +236,15 @@ function csv<T>(columns: Columns<T>, rows: T[]): string {
 attendanceRouter.get("/export", async (req, res) => {
   const loaded = await rowsFor(req, res);
   if (!loaded) return;
-  const { query, rows } = loaded;
+  const { query, companyId, rows } = loaded;
+  const { name } = await prisma.company.findUniqueOrThrow({ where: { id: companyId }, select: { name: true } });
   const range = query.from === query.to ? query.from : `${query.from}-to-${query.to}`;
   res.attachment(`attendance-${query.view === "totals" ? "totals-" : ""}${range}.csv`);
   res.type("text/csv; charset=utf-8");
   res.send(
     query.view === "totals"
-      ? csv(TOTALS_COLUMNS, totalsRows(rows, query.sortBy, query.sortDir))
-      : csv(DAY_COLUMNS, dayRows(rows, query))
+      ? csv(TOTALS_COLUMNS, totalsRows(rows, query.sortBy, query.sortDir), name)
+      : csv(DAY_COLUMNS, dayRows(rows, query), name)
   );
 });
 
@@ -280,7 +274,7 @@ const publicShift = (s: Shift, isDefault: boolean) => ({
 });
 
 async function publicSettings(companyId: string) {
-  const rules = (await loadRules([companyId])).get(companyId)!;
+  const rules = await loadRules(companyId);
   return {
     companyId,
     saved: rules.saved,
@@ -408,8 +402,8 @@ attendanceRouter.patch("/settings", async (req, res) => {
 // ---- One person's shift changes ----
 
 async function publicPerson(companyId: string, pin: string) {
-  const [rules, changes, { people }] = await Promise.all([
-    loadRules([companyId]),
+  const [{ shifts, defaultShift }, changes, { people }] = await Promise.all([
+    loadRules(companyId),
     prisma.shiftAssignment.findMany({
       where: { companyId, pin },
       orderBy: { fromDate: "asc" },
@@ -417,11 +411,10 @@ async function publicPerson(companyId: string, pin: string) {
     }),
     loadDirectory({ companyId, pin }),
   ]);
-  const { shifts, defaultShift } = rules.get(companyId)!;
   return {
     companyId,
     pin,
-    name: people.get(personKey(companyId, pin))?.name ?? null,
+    name: people.get(pin)?.name ?? null,
     changes: changes.map((c) => ({
       id: c.id,
       from: isoDate(c.fromDate.getTime()),

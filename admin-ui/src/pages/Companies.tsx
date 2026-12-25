@@ -1,11 +1,13 @@
 import { FormEvent, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, ApiError, Company } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { slugify } from "../utils/slug";
 import DataTable, { Column } from "../components/DataTable";
 import { useDataTable } from "../hooks/useDataTable";
+import { companyPath } from "../utils/company";
 import { formatDateTime } from "../utils/dateFormat";
-import { Trash2 } from "lucide-react";
+import { CalendarDays, Trash2, Users } from "lucide-react";
 import IconButton from "../components/IconButton";
 
 export default function Companies() {
@@ -62,7 +64,12 @@ export default function Companies() {
   }
 
   const columns: Column<Company>[] = [
-    { key: "name", header: "Name", sortable: true, render: (c) => c.name },
+    {
+      key: "name",
+      header: "Name",
+      sortable: true,
+      render: (c) => (isSuperAdmin ? <Link to={companyPath(c.slug, "people")}>{c.name}</Link> : c.name),
+    },
     { key: "slug", header: "Slug", sortable: true, render: (c) => <code className="mono">{c.slug}</code> },
     { key: "devices", header: "Devices", sortable: true, render: (c) => c._count?.devices ?? "-" },
     { key: "adminUsers", header: "Admin users", sortable: true, render: (c) => c._count?.adminUsers ?? "-" },
@@ -74,7 +81,11 @@ export default function Companies() {
             header: "",
             cellClassName: "actions-cell",
             render: (c: Company) => (
-              <IconButton icon={Trash2} label="Delete" variant="danger" onClick={() => onDelete(c.id)} />
+              <>
+                <IconButton icon={Users} label="People" to={companyPath(c.slug, "people")} />
+                <IconButton icon={CalendarDays} label="Attendance" to={companyPath(c.slug, "attendance")} />
+                <IconButton icon={Trash2} label="Delete" variant="danger" onClick={() => onDelete(c.id)} />
+              </>
             ),
           },
         ]

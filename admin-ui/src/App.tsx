@@ -17,6 +17,7 @@ import AdminUsers from "./pages/AdminUsers";
 import RawDataDump from "./pages/RawDataDump";
 import RawRequestLogPage from "./pages/RawRequestLogPage";
 import Settings from "./pages/Settings";
+import CompanyPage from "./components/CompanyPage";
 import RequireSuperAdmin from "./components/RequireSuperAdmin";
 import { useAuth } from "./context/AuthContext";
 import type { AdminRole } from "./api";
@@ -43,8 +44,12 @@ export default function App() {
         <Route path="companies" element={<Companies />} />
         <Route path="devices" element={<Devices />} />
         <Route path="unregistered-devices" element={<UnregisteredDevices />} />
-        <Route path="people" element={<People />} />
-        <Route path="attendance" element={<Attendance />} />
+        {["people", "companies/:slug/people"].map((path) => (
+          <Route key={path} path={path} element={<CompanyPage section="people" page={People} />} />
+        ))}
+        {["attendance", "companies/:slug/attendance"].map((path) => (
+          <Route key={path} path={path} element={<CompanyPage section="attendance" page={Attendance} />} />
+        ))}
         <Route path="punch-records" element={<PunchRecords />} />
         <Route path="failed-webhooks" element={<FailedWebhooks />} />
         <Route path="admin-users" element={<AdminUsers />} />

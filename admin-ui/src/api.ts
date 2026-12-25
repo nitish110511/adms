@@ -295,8 +295,6 @@ export type AttendanceStatus =
 // (like PunchRecord.punchTime) - format them with { utc: true }.
 export interface AttendanceDay {
   date: string;
-  companyId: string;
-  companyName: string;
   pin: string;
   name: string | null;
   group: string | null;
@@ -315,8 +313,6 @@ export interface AttendanceDay {
 }
 
 export interface AttendanceTotals {
-  companyId: string;
-  companyName: string;
   pin: string;
   name: string | null;
   group: string | null;
@@ -336,7 +332,7 @@ export interface AttendanceTotals {
 }
 
 export interface AttendanceQuery extends TableParams {
-  companyId?: string;
+  companyId: string;
   pin?: string;
   // "none" for people without a group.
   groupId?: string;
