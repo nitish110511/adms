@@ -15,7 +15,12 @@ import {
 
 let company: TestCompany;
 let superAdmin: TestAdmin;
-let originalSettings: { dataRetentionDays: number; webhookMaxAttempts: number; webhookTimeoutMs: number };
+let originalSettings: {
+  dataRetentionDays: number;
+  punchRetentionDays: number | null;
+  webhookMaxAttempts: number;
+  webhookTimeoutMs: number;
+};
 
 beforeAll(async () => {
   company = await createCompany();
@@ -27,6 +32,7 @@ beforeAll(async () => {
   });
   originalSettings = {
     dataRetentionDays: settings.dataRetentionDays,
+    punchRetentionDays: settings.punchRetentionDays,
     webhookMaxAttempts: settings.webhookMaxAttempts,
     webhookTimeoutMs: settings.webhookTimeoutMs,
   };
@@ -119,7 +125,7 @@ describe("GET/PATCH /settings", () => {
 
 describe("runRetentionSweep", () => {
   it("deletes punch records (+ cascaded webhook delivery history), raw logs, device logs, unregistered pings, and device commands older than the window - and leaves newer rows alone", async () => {
-    await prisma.platformSettings.update({ where: { id: "singleton" }, data: { dataRetentionDays: 30 } });
+    await prisma.platformSettings.update({ where: { id: "singleton" }, data: { dataRetentionDays: 30, punchRetentionDays: null } });
 
     const device = await createDevice(company.id);
     const oldDate = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000); // past a 30-day window
@@ -207,7 +213,7 @@ describe("runRetentionSweep", () => {
   });
 
   it("never deletes Device, Company, AdminUser, or PendingDevice rows, no matter how old", async () => {
-    await prisma.platformSettings.update({ where: { id: "singleton" }, data: { dataRetentionDays: 1 } });
+    await prisma.platformSettings.update({ where: { id: "singleton" }, data: { dataRetentionDays: 1, punchRetentionDays: null } });
 
     const veryOld = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
     const oldPendingDevice = await prisma.pendingDevice.create({

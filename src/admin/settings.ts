@@ -91,6 +91,14 @@ const TURNSTILE_KEYS = ["turnstileSiteKey", "turnstileSecretKey"];
 const updateSchema = z
   .object({
     dataRetentionDays: z.coerce.number().int().min(MIN_DATA_RETENTION_DAYS).max(MAX_DATA_RETENTION_DAYS).optional(),
+    // Null keeps punches for as long as everything else.
+    punchRetentionDays: z.coerce
+      .number()
+      .int()
+      .min(MIN_DATA_RETENTION_DAYS)
+      .max(MAX_DATA_RETENTION_DAYS)
+      .nullable()
+      .optional(),
     // Bounded well above the 5-entry backoff schedule (computeBackoffMs in
     // worker.ts clamps to its last entry for any attempt beyond that, so a
     // higher value just means more 6h-spaced retries, not a crash) - the

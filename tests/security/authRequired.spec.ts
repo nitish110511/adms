@@ -73,6 +73,14 @@ const PROTECTED_ENDPOINTS: Endpoint[] = [
   { method: "get", path: "/api/admin/raw-requests" },
   { method: "post", path: "/api/admin/raw-requests/delete-bulk" },
   { method: "delete", path: `/api/admin/raw-requests/${PLACEHOLDER}` },
+  // attendance.ts
+  { method: "get", path: "/api/admin/attendance" },
+  { method: "get", path: "/api/admin/attendance/export" },
+  { method: "get", path: "/api/admin/attendance/settings" },
+  { method: "patch", path: "/api/admin/attendance/settings" },
+  { method: "get", path: `/api/admin/attendance/people/${PLACEHOLDER}` },
+  { method: "post", path: `/api/admin/attendance/people/${PLACEHOLDER}/changes` },
+  { method: "delete", path: `/api/admin/attendance/people/${PLACEHOLDER}/changes/${PLACEHOLDER}` },
   // webhookTemplates.ts
   { method: "get", path: "/api/admin/webhook-templates" },
   // settings.ts

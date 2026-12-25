@@ -4,6 +4,7 @@ import { companiesRouter } from "./companies";
 import { adminUsersRouter } from "./adminUsers";
 import { devicesRouter } from "./devices";
 import { punchRecordsRouter } from "./punchRecords";
+import { attendanceRouter } from "./attendance";
 import { rawRequestsRouter } from "./rawRequests";
 import { webhookTemplatesRouter } from "./webhookTemplates";
 import { settingsRouter } from "./settings";
@@ -26,6 +27,7 @@ adminApiRouter.use("/companies", requireAdminAuth, companiesRouter);
 adminApiRouter.use("/admin-users", requireAdminAuth, adminUsersRouter);
 adminApiRouter.use("/devices", requireAdminAuth, devicesRouter);
 adminApiRouter.use("/punch-records", requireAdminAuth, punchRecordsRouter);
+adminApiRouter.use("/attendance", requireAdminAuth, attendanceRouter);
 // rawRequestsRouter applies its own requireSuperAdmin internally, on top of
 // requireAdminAuth here.
 adminApiRouter.use("/raw-requests", requireAdminAuth, rawRequestsRouter);

@@ -1,0 +1,56 @@
+import type { AttendanceStatus } from "../api";
+
+// In the order they're shown and offered as a filter.
+export const ATTENDANCE_STATUSES: { id: AttendanceStatus; label: string; badge: string; hint: string }[] = [
+  { id: "AT_WORK", label: "At work", badge: "badge-info", hint: "Punched in and not out yet" },
+  { id: "OUT_NOW", label: "Out now", badge: "badge-info", hint: "Punched out, and the shift isn't over" },
+  { id: "NOT_IN", label: "Not in yet", badge: "badge-not_applicable", hint: "No punch so far today" },
+  { id: "PRESENT", label: "Present", badge: "badge-delivered", hint: "Worked the hours of a full day" },
+  { id: "HALF_DAY", label: "Half day", badge: "badge-pending", hint: "Worked the hours of a half day" },
+  { id: "SHORT_DAY", label: "Short day", badge: "badge-pending", hint: "Came in, but for less than a half day" },
+  {
+    id: "MISSING_PUNCH",
+    label: "Missing punch",
+    badge: "badge-pending",
+    hint: "An odd number of punches: one was missed",
+  },
+  { id: "ABSENT", label: "Absent", badge: "badge-failed", hint: "No punches on a working day" },
+  { id: "WEEKLY_OFF", label: "Weekly off", badge: "badge-not_applicable", hint: "No punches on the weekly day off" },
+  { id: "HOLIDAY", label: "Holiday", badge: "badge-not_applicable", hint: "No punches on a holiday" },
+];
+
+export const statusInfo = (id: AttendanceStatus) => ATTENDANCE_STATUSES.find((s) => s.id === id)!;
+
+export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const weekdayOf = (date: string) => WEEKDAYS[new Date(date).getUTCDay()];
+
+export function formatMinutes(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`;
+}
+
+// The viewer's own calendar date, as YYYY-MM-DD.
+export function localDate(date: Date): string {
+  return new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())).toISOString().slice(0, 10);
+}
+
+export interface Period {
+  id: string;
+  label: string;
+  from: string;
+  to: string;
+}
+
+export function periods(now: Date = new Date()): Period[] {
+  const [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()];
+  const on = (year: number, month: number, day: number) => localDate(new Date(year, month, day));
+  const today = on(y, m, d);
+  return [
+    { id: "today", label: "Today", from: today, to: today },
+    { id: "yesterday", label: "Yesterday", from: on(y, m, d - 1), to: on(y, m, d - 1) },
+    { id: "last7", label: "Last 7 days", from: on(y, m, d - 6), to: today },
+    { id: "month", label: "This month", from: on(y, m, 1), to: on(y, m + 1, 0) },
+    { id: "lastMonth", label: "Last month", from: on(y, m - 1, 1), to: on(y, m, 0) },
+  ];
+}

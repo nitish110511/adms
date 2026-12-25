@@ -445,6 +445,34 @@ or card number on the same line. To load the people already on a device, send
 `DATA QUERY USERINFO` from Devices → Commands. If a PIN is given to someone
 else, their name shows on that PIN's older punches too.
 
+### Attendance
+
+The **Attendance** page works out each person's days from their punches every
+time it is opened; nothing is stored, so a late upload or a changed rule shows
+at once. A person is one PIN in one company: the same PIN on two devices of a
+company is the same person. Company admins see their own company, super admins
+can pick one or see all. The calculation is `src/attendance/calculate.ts`.
+
+- **Which day a punch belongs to.** A day starts 3 hours before the person's
+  shift, so the morning punch of a night shift counts for the evening it began.
+- **In and out.** Punches alternate: in, out, in, out. The device doesn't say
+  which is which. A punch within a few minutes of the one before it (5 unless
+  changed) is ignored. An odd number of punches means one was missed: the day
+  shows **Missing punch** and no hours, rather than a guess.
+- **Hours** are the time between each in and out, minus the part that falls in
+  the shift's unpaid break. They decide between present, half day and short day.
+- **Late, early and overtime** count once they pass the shift's grace minutes,
+  and never on a weekly off or holiday.
+- **Who is listed.** Everyone from their first punch on, unless they have no
+  punch in the 30 days before the chosen dates, or are marked as not tracked.
+- **Limits.** 366 days, and 300,000 punches, per page or download.
+
+**Shifts & rules** holds a company's shifts, holidays and repeat-punch rule.
+Changes there apply to past days too. **Change shift** on a person's row moves
+that person from a date on and leaves the days before it alone. Until a company
+saves its own rules, the page uses one day shift (07:00 to 17:30, break 13:00
+to 15:00, Sunday off) and says so.
+
 ### Deleting records
 
 Punch Records, Failed Webhooks, Raw Data Dump, and Raw Request Log all
@@ -463,9 +491,14 @@ platform-wide (one value, applies across every company). Default:
 **30 days**. In scope: punch/attendance records (and their cascaded
 webhook delivery history), Raw Data Dump entries, Raw Request Log
 entries, Unregistered Devices ping history, and device command history.
-Companies, devices, names, and admin accounts are never touched, regardless of
-age, with one exception: a public signup still unverified after 48 hours
-(every admin unverified, no devices) is deleted whole.
+Companies, devices, names, shifts, and admin accounts are never touched,
+regardless of age, with one exception: a public signup still unverified after
+48 hours (every admin unverified, no devices) is deleted whole.
+
+**Keep punches for** on the same card gives punches their own period. The
+Attendance page is calculated from punches, so it can only go back as far as
+they do; the raw logs grow much faster and rarely need keeping as long. Left
+empty, punches follow the general period.
 
 A background sweep in `worker.ts` enforces this once an hour (and once
 immediately on worker startup) — there is no manual trigger and no undo.
@@ -834,7 +867,9 @@ data retention sweep (`tests/retention.spec.ts` for the cutoff-date math,
 `tests/dataRetention.spec.ts` for the `/settings` API and an end-to-end
 run of `runRetentionSweep()` against real rows - confirms exactly what
 gets deleted past the window and what doesn't, including that Devices/
-Companies/AdminUsers/PendingDevice are never touched).
+Companies/AdminUsers/PendingDevice are never touched). Attendance has its
+rules in `tests/attendance.spec.ts` (night shifts, breaks, missed and repeated
+punches, shift changes) and its API in `tests/attendanceApi.spec.ts`.
 
 ### Security test suite (`tests/security/`)
 

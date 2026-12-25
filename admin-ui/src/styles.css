@@ -478,3 +478,70 @@ code.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12
 .pagination-size { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--text-muted); }
 .pagination-size select { width: auto; padding: 4px 6px; }
 .datatable-filter { width: auto; min-width: 140px; }
+
+/* ---------- Attendance ---------- */
+
+.badge-info { background: var(--accent-tint); color: var(--accent); }
+
+/* How many person-days have each result, above the table. */
+.stats { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+.stat {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 16px;
+  min-width: 104px;
+}
+.stat strong { display: block; font-size: 20px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.stat span { color: var(--text-muted); font-size: 12px; }
+
+/* Two or three choices where exactly one is on. */
+.segmented { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); overflow: hidden; }
+.segmented button {
+  border: 0;
+  background: var(--surface);
+  color: var(--text-muted);
+  padding: 7px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.segmented button + button { border-left: 1px solid var(--border-strong); }
+.segmented button:hover { background: var(--neutral-tint); }
+.segmented button.active { background: var(--accent-tint); color: var(--accent); }
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 12px;
+  border-radius: 999px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+}
+.filter-chip button { display: inline-flex; border: 0; background: none; color: inherit; padding: 2px; cursor: pointer; }
+
+.toolbar-end { margin-left: auto; }
+.wrap-headers th { white-space: normal; vertical-align: bottom; }
+.cell-note { margin-left: 6px; font-size: 11.5px; color: var(--text-muted); }
+.cell-note.warn { color: var(--warning-text); }
+td.num, th.num { font-variant-numeric: tabular-nums; }
+.link-btn { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
+.notice-banner .link-btn, .notice-banner a { color: inherit; font-weight: 600; text-decoration: underline; }
+
+/* Shifts & rules dialog */
+.shift-block { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 14px 2px; margin-bottom: 14px; }
+.shift-block-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+.shift-block .form-row > .field { min-width: 120px; }
+.weekday-row { display: flex; gap: 6px 10px; flex-wrap: wrap; }
+.weekday-row .check-row { gap: 5px; font-size: 12.5px; }
+.weekday-row input { margin: 0; }
+.line-item { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.line-item input[type="date"] { width: 150px; flex-shrink: 0; }
+.line-item .btn-icon { flex-shrink: 0; }
+.plain-list { list-style: none; margin: 0 0 16px; padding: 0; }
+.plain-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }

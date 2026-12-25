@@ -163,6 +163,8 @@ export type RawRequestLogDetail = Omit<RawRequestLog, "bodySize"> & { rawBody: s
 export interface PlatformSettings {
   id: string;
   dataRetentionDays: number;
+  // Null: punches are kept as long as everything else.
+  punchRetentionDays: number | null;
   webhookMaxAttempts: number;
   webhookTimeoutMs: number;
   signupsEnabled: boolean;
@@ -197,6 +199,7 @@ export interface SmtpFields {
 
 export interface SettingsUpdate extends Partial<SmtpFields> {
   dataRetentionDays?: number;
+  punchRetentionDays?: number | null;
   webhookMaxAttempts?: number;
   webhookTimeoutMs?: number;
   signupsEnabled?: boolean;
@@ -269,6 +272,104 @@ export interface WebhookDelivery {
   requestBody: string | null;
   requestHeaders: string | null;
   createdAt: string;
+}
+
+export type AttendanceStatus =
+  | "AT_WORK"
+  | "OUT_NOW"
+  | "NOT_IN"
+  | "PRESENT"
+  | "HALF_DAY"
+  | "SHORT_DAY"
+  | "ABSENT"
+  | "MISSING_PUNCH"
+  | "WEEKLY_OFF"
+  | "HOLIDAY";
+
+// Times are the device's own clock, as milliseconds with the digits in UTC
+// (like PunchRecord.punchTime) - format them with { utc: true }.
+export interface AttendanceDay {
+  date: string;
+  companyId: string;
+  companyName: string;
+  pin: string;
+  name: string | null;
+  shift: string;
+  punches: number[];
+  firstIn: number | null;
+  lastOut: number | null;
+  hours: number | null;
+  lateMinutes: number | null;
+  earlyMinutes: number | null;
+  overtimeMinutes: number | null;
+  status: AttendanceStatus;
+  dayOff: "WEEKLY_OFF" | "HOLIDAY" | null;
+  holidayName: string | null;
+}
+
+export interface AttendanceTotals {
+  companyId: string;
+  companyName: string;
+  pin: string;
+  name: string | null;
+  shift: string;
+  present: number;
+  halfDay: number;
+  shortDay: number;
+  absent: number;
+  missingPunch: number;
+  daysOff: number;
+  workedOnDayOff: number;
+  lateDays: number;
+  earlyDays: number;
+  overtimeHours: number;
+  hours: number;
+}
+
+export interface AttendanceQuery extends TableParams {
+  companyId?: string;
+  pin?: string;
+  from: string;
+  to: string;
+  status?: string;
+}
+
+export interface AttendanceSummary {
+  // For the whole selection, whatever the status filter says.
+  counts: Record<AttendanceStatus, number>;
+  punchesKeptDays: number;
+}
+
+export interface AttendanceShift {
+  // Null for a shift that hasn't been saved yet.
+  id: string | null;
+  name: string;
+  start: string;
+  end: string;
+  breakStart: string | null;
+  breakEnd: string | null;
+  fullDayHours: number;
+  halfDayHours: number;
+  graceMinutes: number;
+  weeklyOff: number[];
+  isDefault: boolean;
+}
+
+export interface AttendanceSettings {
+  companyId: string;
+  // False while the company is still on the starting values.
+  saved: boolean;
+  repeatMinutes: number;
+  holidays: { date: string; name: string }[];
+  shifts: AttendanceShift[];
+}
+
+export interface AttendancePerson {
+  companyId: string;
+  pin: string;
+  name: string | null;
+  changes: { id: string; from: string; shiftId: string | null; shiftName: string | null }[];
+  shifts: { id: string | null; name: string; isDefault: boolean }[];
 }
 
 export const api = {
@@ -399,6 +500,28 @@ export const api = {
   deletePunchRecord: (id: string) => del<{ ok: true }>(`/punch-records/${id}`),
   deletePunchRecordsBulk: (ids: string[]) =>
     post<{ ok: true; deleted: number }>("/punch-records/delete-bulk", { ids }),
+
+  listAttendanceDays: (params: AttendanceQuery) =>
+    get<{ days: AttendanceDay[]; total: number } & AttendanceSummary>(`/attendance${buildQuery({ ...params })}`),
+  listAttendanceTotals: (params: AttendanceQuery) =>
+    get<{ totals: AttendanceTotals[]; total: number } & AttendanceSummary>(
+      `/attendance${buildQuery({ ...params, view: "totals" })}`
+    ),
+  // A plain link: the browser downloads it with the session cookie.
+  attendanceExportUrl: (view: "days" | "totals", params: AttendanceQuery) =>
+    `${BASE}/attendance/export${buildQuery({ ...params, view })}`,
+  getAttendanceSettings: (companyId?: string) =>
+    get<{ settings: AttendanceSettings }>(`/attendance/settings${buildQuery({ companyId })}`),
+  updateAttendanceSettings: (data: Omit<AttendanceSettings, "saved">) =>
+    patch<{ settings: AttendanceSettings }>("/attendance/settings", data),
+  getAttendancePerson: (companyId: string, pin: string) =>
+    get<{ person: AttendancePerson }>(`/attendance/people/${encodeURIComponent(pin)}${buildQuery({ companyId })}`),
+  addShiftChange: (companyId: string, pin: string, change: { from: string; shiftId: string | null }) =>
+    post<{ person: AttendancePerson }>(`/attendance/people/${encodeURIComponent(pin)}/changes`, { companyId, ...change }),
+  deleteShiftChange: (companyId: string, pin: string, id: string) =>
+    del<{ person: AttendancePerson }>(
+      `/attendance/people/${encodeURIComponent(pin)}/changes/${id}${buildQuery({ companyId })}`
+    ),
 
   deleteDeviceRawLog: (deviceId: string, logId: string) =>
     del<{ ok: true }>(`/devices/${deviceId}/raw-logs/${logId}`),

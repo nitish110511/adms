@@ -47,6 +47,8 @@ export default function Settings() {
   // Never loaded from the server; blank keeps the saved key.
   const [turnstileSecretKey, setTurnstileSecretKey] = useState("");
   const [dataRetentionDays, setDataRetentionDays] = useState("");
+  // Blank keeps punches as long as everything else.
+  const [punchRetentionDays, setPunchRetentionDays] = useState("");
   const [webhookMaxAttempts, setWebhookMaxAttempts] = useState("");
   const [webhookTimeoutMs, setWebhookTimeoutMs] = useState("");
   // UI-only display preference - stored in this browser's localStorage
@@ -67,6 +69,7 @@ export default function Settings() {
     setSettings(s);
     setSignupsEnabled(s.signupsEnabled);
     setDataRetentionDays(String(s.dataRetentionDays));
+    setPunchRetentionDays(s.punchRetentionDays === null ? "" : String(s.punchRetentionDays));
     setWebhookMaxAttempts(String(s.webhookMaxAttempts));
     setWebhookTimeoutMs(String(s.webhookTimeoutMs));
     setPublicBaseUrl(s.publicBaseUrl ?? "");
@@ -168,6 +171,7 @@ export default function Settings() {
       publicUrlDirty ||
       signupsEnabled !== settings.signupsEnabled ||
       dataRetentionDays !== String(settings.dataRetentionDays) ||
+      punchRetentionDays !== String(settings.punchRetentionDays ?? "") ||
       webhookMaxAttempts !== String(settings.webhookMaxAttempts) ||
       webhookTimeoutMs !== String(settings.webhookTimeoutMs));
   const displayDirty = dateFormat !== savedDateFormat || timeFormat !== savedTimeFormat;
@@ -193,6 +197,11 @@ export default function Settings() {
       setError(`Retention period must be a whole number of days between ${MIN_DAYS} and ${MAX_DAYS}`);
       return;
     }
+    const punchDays = punchRetentionDays === "" ? null : Number(punchRetentionDays);
+    if (punchDays !== null && (!Number.isInteger(punchDays) || punchDays < MIN_DAYS || punchDays > MAX_DAYS)) {
+      setError(`Keep punches for a whole number of days between ${MIN_DAYS} and ${MAX_DAYS}, or leave it blank`);
+      return;
+    }
     if (!Number.isInteger(attempts) || attempts < MIN_ATTEMPTS || attempts > MAX_ATTEMPTS) {
       setError(`Max attempts must be a whole number between ${MIN_ATTEMPTS} and ${MAX_ATTEMPTS}`);
       return;
@@ -214,6 +223,7 @@ export default function Settings() {
         const update: SettingsUpdate = {};
         if (signupsEnabled !== settings.signupsEnabled) update.signupsEnabled = signupsEnabled;
         if (days !== settings.dataRetentionDays) update.dataRetentionDays = days;
+        if (punchDays !== settings.punchRetentionDays) update.punchRetentionDays = punchDays;
         if (attempts !== settings.webhookMaxAttempts) update.webhookMaxAttempts = attempts;
         if (timeoutMs !== settings.webhookTimeoutMs) update.webhookTimeoutMs = timeoutMs;
         if (publicUrlDirty) update.publicBaseUrl = orNull(publicBaseUrl);
@@ -474,7 +484,8 @@ export default function Settings() {
               <p className="muted">
                 Punches (and their webhook history), request/device logs, unregistered-device pings, and device
                 command history older than this are <strong>permanently deleted</strong> hourly. Companies,
-                devices, and admins are never affected.
+                devices, and admins are never affected. Attendance is worked out from punches, so it lasts only as
+                long as they do: give punches a longer period to keep it.
               </p>
             </div>
             <div className="form-row">
@@ -491,7 +502,19 @@ export default function Settings() {
                   required
                 />
               </div>
-              <div className="field" aria-hidden />
+              <div className="field">
+                <label htmlFor="punch-retention-days">Keep punches for (days)</label>
+                <input
+                  id="punch-retention-days"
+                  type="number"
+                  min={MIN_DAYS}
+                  max={MAX_DAYS}
+                  step={1}
+                  value={punchRetentionDays}
+                  placeholder="Same as everything else"
+                  onChange={(e) => edit(setPunchRetentionDays)(e.target.value)}
+                />
+              </div>
             </div>
           </section>
 

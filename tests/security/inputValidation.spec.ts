@@ -298,3 +298,60 @@ describe("bulk-action endpoints reject malformed id arrays", () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe("attendance answers odd input with a 400, never a 500", () => {
+  const RANGE = "from=2026-12-01&to=2026-12-02";
+  it.each([
+    // The first and last days PostgreSQL and Prisma can't step past.
+    "from=0000-01-01&to=0000-01-02",
+    "from=9999-12-30&to=9999-12-31",
+    "from=2026-02-30&to=2026-03-01",
+    `${RANGE}&pin=%00`,
+    `${RANGE}&companyId=%00`,
+    `${RANGE}&pin[a]=1`,
+    `${RANGE}&from=2026-12-01`,
+    `${RANGE}&status=' OR 1=1 --`,
+    `${RANGE}&view=__proto__`,
+  ])("GET /attendance?%s", async (query) => {
+    for (const path of ["", "/export"]) {
+      const res = await request(app).get(`/api/admin/attendance${path}?${query}`).set("Cookie", superAdmin.cookie);
+      expect(res.status).toBe(400);
+    }
+  });
+
+  const SHIFT = {
+    name: "Day",
+    start: "07:00",
+    end: "17:30",
+    breakStart: null,
+    breakEnd: null,
+    fullDayHours: 8,
+    halfDayHours: 4,
+    graceMinutes: 10,
+    weeklyOff: [0],
+    isDefault: true,
+  };
+  it.each([
+    ["an array", []],
+    ["nothing", {}],
+    ["a NUL in a name", { repeatMinutes: 5, holidays: [], shifts: [{ ...SHIFT, name: "Day\0" }] }],
+    ["a NUL in an id", { repeatMinutes: 5, holidays: [], shifts: [{ ...SHIFT, id: "\0" }] }],
+    ["year 0", { repeatMinutes: 5, holidays: [{ date: "0000-01-01", name: "x" }], shifts: [SHIFT] }],
+    ["a number too small to matter", { repeatMinutes: 5, holidays: [], shifts: [{ ...SHIFT, halfDayHours: 1e-320 }] }],
+    ["a weekday that isn't one", { repeatMinutes: 5, holidays: [], shifts: [{ ...SHIFT, weeklyOff: [7] }] }],
+  ])("PATCH /attendance/settings with %s", async (_what, body) => {
+    const res = await request(app).patch("/api/admin/attendance/settings").set("Cookie", adminA.cookie).send(body);
+    expect(res.status).toBe(400);
+  });
+
+  it("shift changes with odd PINs, ids and dates", async () => {
+    const people = "/api/admin/attendance/people";
+    const send = (req: request.Test) => req.set("Cookie", adminA.cookie);
+    const change = { from: "2026-12-01", shiftId: null };
+    expect((await send(request(app).get(`${people}/%00`))).status).toBe(400);
+    expect((await send(request(app).post(`${people}/%00/changes`).send(change))).status).toBe(400);
+    expect((await send(request(app).post(`${people}/1/changes`).send({ ...change, from: "0000-01-01" }))).status).toBe(400);
+    expect((await send(request(app).post(`${people}/1/changes`).send({ ...change, shiftId: "\0" }))).status).toBe(400);
+    expect((await send(request(app).delete(`${people}/1/changes/%00`))).status).toBe(400);
+  });
+});

@@ -12,6 +12,7 @@ import { UNVERIFIED_SIGNUP_TTL_HOURS } from "./utils/emailVerification";
 export interface RetentionSweepResult {
   retentionDays: number;
   cutoff: Date;
+  punchRetentionDays: number;
   deletedPunchRecords: number;
   deletedRawRequestLogs: number;
   deletedDeviceRawLogs: number;
@@ -27,6 +28,8 @@ export interface RetentionSweepResult {
 // device ping logs, and device command history are all in scope; Devices,
 // Companies, AdminUsers, and PendingDevice (live "not yet claimed" state,
 // not historical log data) are never touched by the retention window.
+// Punches can be given their own, usually longer, window
+// (punchRetentionDays), because attendance is calculated from them.
 //
 // One exception: a public signup whose email was never verified within
 // UNVERIFIED_SIGNUP_TTL_HOURS is deleted whole (company and its admins), so
@@ -37,9 +40,10 @@ export interface RetentionSweepResult {
 export async function runRetentionSweep(): Promise<RetentionSweepResult> {
   const settings = await getOrCreatePlatformSettings(prisma);
   const cutoff = computeRetentionCutoff(settings.dataRetentionDays);
+  const punchRetentionDays = settings.punchRetentionDays ?? settings.dataRetentionDays;
 
   const [punchRecords, rawRequestLogs, deviceRawLogs, unregisteredDevicePings, deviceCommands] = await Promise.all([
-    prisma.punchRecord.deleteMany({ where: { receivedAt: { lt: cutoff } } }),
+    prisma.punchRecord.deleteMany({ where: { receivedAt: { lt: computeRetentionCutoff(punchRetentionDays) } } }),
     prisma.rawRequestLog.deleteMany({ where: { createdAt: { lt: cutoff } } }),
     prisma.deviceRawLog.deleteMany({ where: { createdAt: { lt: cutoff } } }),
     prisma.unregisteredDevicePing.deleteMany({ where: { createdAt: { lt: cutoff } } }),
@@ -58,6 +62,7 @@ export async function runRetentionSweep(): Promise<RetentionSweepResult> {
   const result: RetentionSweepResult = {
     retentionDays: settings.dataRetentionDays,
     cutoff,
+    punchRetentionDays,
     deletedPunchRecords: punchRecords.count,
     deletedRawRequestLogs: rawRequestLogs.count,
     deletedDeviceRawLogs: deviceRawLogs.count,

@@ -12,6 +12,8 @@ the same code is self-hostable. See `README.md` for the user-facing story.
   devicecmd, parsers, `deviceLookup.ts` (device resolution/trust).
 - `src/admin/` - admin JSON API (cookie + JWT auth): auth, companies, devices,
   adminUsers, settings, punchRecords, webhookTemplates, seed.
+- `src/attendance/` - works out attendance from punches; API in
+  `src/admin/attendance.ts`.
 - `src/webhooks/` - dispatcher and templates (run by `src/worker.ts`).
 - `src/server.ts` / `src/app.ts` - HTTP server; `src/worker.ts` - webhook worker;
   `src/retentionSweep.ts` - data retention (hosted keeps 10 days).
@@ -137,6 +139,19 @@ reading it all.
 - Request logging: `[req]` on arrival, `[res]` on completion, `[tcp]` for raw
   socket/protocol errors. `GET /` 301s to `/admin`; `robots.txt` disallows all.
 - `/health` does a real DB round trip.
+
+### Attendance (`src/attendance`)
+- Computed from `punch_records` on every request, never stored. `calculate.ts`
+  is pure and takes the company's rules; `data.ts` loads them. Rules are in
+  `docs/REFERENCE.md`.
+- A person is company + PIN (`ShiftAssignment`), not device + PIN. Shift changes
+  are dated: never overwrite the shift of past days.
+- `punchTime` holds the device's wall clock in UTC fields; "now" must be in the
+  same encoding (`zonedWallClockNow`).
+- `PlatformSettings.punchRetentionDays` (null = same as `dataRetentionDays`)
+  applies to punches only.
+- Admin handlers here go through `handle()`: Express 4 doesn't catch a rejected
+  async handler, and one stops the whole process.
 
 ### Webhooks (`src/webhooks`, run by `worker.ts`)
 - Per-device URL, enabled flag, secret (HMAC `X-Webhook-Signature`), custom

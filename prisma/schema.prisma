@@ -35,6 +35,11 @@ model Company {
   devices        Device[]
   pendingDevices PendingDevice[]
 
+  attendanceSettings AttendanceSettings?
+  attendanceHolidays AttendanceHoliday[]
+  shifts             Shift[]
+  shiftAssignments   ShiftAssignment[]
+
   // Datatable sort columns (the Companies page sorts by name / created).
   @@index([name])
   @@index([createdAt])
@@ -214,6 +219,79 @@ model DeviceUser {
   @@map("device_users")
 }
 
+// How a company's attendance is worked out (see src/attendance). A company
+// with no row here uses the starting values in src/attendance/data.ts.
+model AttendanceSettings {
+  companyId     String   @id
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  // A punch within this many minutes of the one before it is ignored.
+  repeatMinutes Int
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("attendance_settings")
+}
+
+model AttendanceHoliday {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+  name      String
+
+  @@unique([companyId, date])
+  @@map("attendance_holidays")
+}
+
+model Shift {
+  id               String   @id @default(cuid())
+  companyId        String
+  company          Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name             String
+  // Minutes after midnight on the device's clock. An end at or before the
+  // start is the next morning.
+  startMinute      Int
+  endMinute        Int
+  // Unpaid break, never counted as work. Both null when there is none.
+  breakStartMinute Int?
+  breakEndMinute   Int?
+  fullDayHours     Float
+  halfDayHours     Float
+  // Late, early and overtime up to this many minutes are ignored.
+  graceMinutes     Int
+  // 0 = Sunday ... 6 = Saturday.
+  weeklyOff        Int[]
+  // The shift of everyone without a ShiftAssignment. Exactly one per company.
+  isDefault        Boolean
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  assignments ShiftAssignment[]
+
+  @@index([companyId])
+  @@map("shifts")
+}
+
+// The shift a person works from a date on, until their next row. Dated so
+// that changing someone's shift never changes their past attendance. People
+// are identified by PIN within a company: the same PIN on two of its devices
+// is the same person here.
+model ShiftAssignment {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  pin       String
+  fromDate  DateTime @db.Date
+  // Null = no attendance from this date on (they left, or aren't staff).
+  shiftId   String?
+  shift     Shift?   @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([companyId, pin, fromDate])
+  @@index([shiftId])
+  @@map("shift_assignments")
+}
+
 model WebhookDelivery {
   id            String   @id @default(cuid())
   punchRecordId String
@@ -371,6 +449,10 @@ model PlatformSettings {
   // device summaries are never touched by retention - only historical/
   // log data.
   dataRetentionDays Int @default(30)
+  // Keeps punches (and their webhook history) for a different time than the
+  // rest, because attendance is calculated from them. Null means the same as
+  // dataRetentionDays.
+  punchRetentionDays Int?
 
   // Retries before a punch's webhook delivery is considered exhausted
   // ("failed" in the admin panel) - see computeBackoffMs in worker.ts for

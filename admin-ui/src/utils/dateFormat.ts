@@ -152,6 +152,15 @@ export function formatDateTime(
   )}`;
 }
 
+// Hours and minutes only, per the admin's saved time format preference.
+export function formatClock(input: number | Date, options: FormatOptions = {}): string {
+  const { hours, minutes } = getParts(new Date(input), options.utc ?? false);
+  if (getTimeFormatPreference() === "12h") {
+    return `${hours % 12 === 0 ? 12 : hours % 12}:${pad2(minutes)} ${hours >= 12 ? "PM" : "AM"}`;
+  }
+  return `${pad2(hours)}:${pad2(minutes)}`;
+}
+
 // Date only (no time component), per the admin's saved date format
 // preference (defaults to YYYY-MM-DD).
 export function formatDateOnly(input: string | Date, options: FormatOptions = {}): string {

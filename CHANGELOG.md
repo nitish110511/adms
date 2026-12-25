@@ -12,6 +12,26 @@ backward-compatible features, PATCH for backward-compatible fixes.
 > **2.3.0** onward, every change that lands gets its own version bump and
 > its own entry here, in the same commit as the change itself.
 
+## [2.25.0] - 2026-12-25
+
+### Added
+
+- **Attendance page.** Works out each person's day from their punches: first
+  in, last out, hours without the break, late, early, overtime, and a result
+  (present, half day, short day, absent, missing punch, weekly off,
+  holiday). Filter by company, dates and result, search by PIN or name,
+  switch between one row per day and totals per person, and download either
+  for Excel.
+- **Shifts & rules**, per company: shifts with their times, unpaid break,
+  hours for a full and a half day, grace and weekly off; holidays; and how
+  soon a repeated punch is ignored. A shift can run past midnight. A company
+  that hasn't saved its own starts on one day shift, 07:00 to 17:30.
+- **Shift changes with a date**, per person. Moving someone to another shift
+  never changes their earlier attendance.
+- **Keep punches for** (Settings -> Data retention) gives punches their own
+  retention period, because attendance lasts only as long as they do. Until
+  it is set, punches follow the general period as before.
+
 ## [2.24.0] - 2026-12-24
 
 ### Added
