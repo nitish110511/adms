@@ -19,6 +19,13 @@ import RawRequestLogPage from "./pages/RawRequestLogPage";
 import Settings from "./pages/Settings";
 import RequireSuperAdmin from "./components/RequireSuperAdmin";
 import { useAuth } from "./context/AuthContext";
+import type { AdminRole } from "./api";
+
+const HOME: Record<AdminRole, string> = {
+  SUPER_ADMIN: "/companies",
+  COMPANY_ADMIN: "/devices",
+  MANAGER: "/attendance",
+};
 
 export default function App() {
   const { user } = useAuth();
@@ -31,7 +38,7 @@ export default function App() {
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route element={<Layout />}>
-        <Route index element={<Navigate to={user?.role === "SUPER_ADMIN" ? "/companies" : "/devices"} replace />} />
+        <Route index element={<Navigate to={user ? HOME[user.role] : "/devices"} replace />} />
         <Route path="change-password" element={<ChangePassword />} />
         <Route path="companies" element={<Companies />} />
         <Route path="devices" element={<Devices />} />

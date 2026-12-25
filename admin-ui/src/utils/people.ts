@@ -1,4 +1,10 @@
-import type { PersonDevice, PersonLevel, SendResult, SkipReason } from "../api";
+import type { AdminRole, PersonDevice, PersonLevel, SendResult, SkipReason } from "../api";
+
+export const ROLE_LABELS: Record<AdminRole, string> = {
+  SUPER_ADMIN: "Super admin",
+  COMPANY_ADMIN: "Company admin",
+  MANAGER: "Manager",
+};
 
 export const LEVELS: { id: PersonLevel; label: string }[] = [
   { id: "WORKER", label: "Worker" },

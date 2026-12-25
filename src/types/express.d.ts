@@ -1,4 +1,5 @@
 import "express";
+import type { AdminRole } from "@prisma/client";
 
 declare global {
   namespace Express {
@@ -6,7 +7,7 @@ declare global {
       adminUser?: {
         id: string;
         email: string;
-        role: "SUPER_ADMIN" | "COMPANY_ADMIN";
+        role: AdminRole;
         companyId: string | null;
       };
     }

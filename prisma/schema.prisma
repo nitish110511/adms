@@ -10,6 +10,8 @@ datasource db {
 enum AdminRole {
   SUPER_ADMIN
   COMPANY_ADMIN
+  // Sees the attendance of their own groups (AdminUserGroup) and nothing else.
+  MANAGER
 }
 
 enum DeviceCommandStatus {
@@ -76,6 +78,8 @@ model AdminUser {
   passwordResetSentAt        DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
+
+  managedGroups AdminUserGroup[]
 
   @@index([companyId])
   // Datatable sort columns on the Admin Users page.
@@ -244,10 +248,23 @@ model PersonGroup {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  people Person[]
+  people   Person[]
+  managers AdminUserGroup[]
 
   @@unique([companyId, name])
   @@map("person_groups")
+}
+
+// Which groups an admin user with the MANAGER role sees.
+model AdminUserGroup {
+  adminUserId String
+  adminUser   AdminUser   @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+  groupId     String
+  group       PersonGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([adminUserId, groupId])
+  @@index([groupId])
+  @@map("admin_user_groups")
 }
 
 // What an admin has entered about a person. Someone who only exists on a

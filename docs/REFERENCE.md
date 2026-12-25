@@ -476,6 +476,21 @@ The face is scanned on the device itself (on a MiniTA: User Mgt. > All Users >
 the person > Edit > Face). **Remove** undoes an addition while the person has no
 punches, and sends `DATA DELETE USERINFO PIN=…` to the devices that have them.
 
+### Managers
+
+An admin user with the role **Manager** (Admin Users > New admin user) sees one
+page: the attendance of the groups chosen for them, with the download. They can't
+change anything. Everything else answers 403, because `requireAdminAuth` refuses
+managers and only the routes mounted with `requireSignIn` let them in. Their
+groups are read on every request, so a change applies at once. A manager whose
+groups were all removed sees nobody.
+
+Company admins can add managers for their own company, change their groups, reset
+their password and delete them.
+
+The level **Manager** on the People page is separate: it is information about a
+person, not a sign-in.
+
 ### Attendance
 
 The **Attendance** page works out each person's days from their punches every
@@ -917,6 +932,9 @@ deleted in `afterAll`, so a run never leaves data behind.
   every method+path in the admin API.
 - **`roleAuthorization.spec.ts`** - every super_admin-only action 403s a
   real, validly-authenticated COMPANY_ADMIN session.
+- **`managerRole.spec.ts`** - a MANAGER session gets 403 on every route except
+  the few it may use, and only ever sees its own groups there, whatever it asks
+  for; and who may create, change and delete managers.
 - **`crossCompanyIsolation.spec.ts`** - IDOR coverage: a COMPANY_ADMIN can
   never read, list, or modify another company's devices, admin users, or
   punch records by ID, even via an explicit `?companyId=` override or a

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { prisma } from "../db/client";
 import { config } from "../config";
 import { signAdminToken } from "./jwt";
-import { requireAdminAuth } from "../middleware/requireAdminAuth";
+import { requireSignIn } from "../middleware/requireAdminAuth";
 import { slugSchema } from "../utils/slug";
 import { getOrCreatePlatformSettings } from "../utils/retention";
 import { clientIp, createRateLimiter, rateLimitByIp, sendRateLimited } from "../middleware/rateLimit";
@@ -111,7 +111,7 @@ authRouter.post("/login", async (req, res) => {
   const token = signAdminToken({
     sub: user.id,
     email: user.email,
-    role: user.role as "SUPER_ADMIN" | "COMPANY_ADMIN",
+    role: user.role,
     companyId: user.companyId,
   });
   setSessionCookie(res, token);
@@ -294,7 +294,7 @@ authRouter.post("/verify-email", verifyRateLimit, async (req, res) => {
   const token = signAdminToken({
     sub: verified.id,
     email: verified.email,
-    role: verified.role as "SUPER_ADMIN" | "COMPANY_ADMIN",
+    role: verified.role,
     companyId: verified.companyId,
   });
   setSessionCookie(res, token);
@@ -441,7 +441,7 @@ authRouter.post("/reset-password", verifyRateLimit, async (req, res) => {
   const token = signAdminToken({
     sub: updated.id,
     email: updated.email,
-    role: updated.role as "SUPER_ADMIN" | "COMPANY_ADMIN",
+    role: updated.role,
     companyId: updated.companyId,
   });
   setSessionCookie(res, token);
@@ -453,7 +453,7 @@ authRouter.post("/logout", (_req, res) => {
   res.json({ ok: true });
 });
 
-authRouter.get("/me", requireAdminAuth, async (req, res) => {
+authRouter.get("/me", requireSignIn, async (req, res) => {
   const user = await prisma.adminUser.findUnique({ where: { id: req.adminUser!.id } });
   if (!user) {
     res.status(401).json({ error: "Not authenticated" });
@@ -467,7 +467,7 @@ const changePasswordSchema = z.object({
   newPassword: z.string().min(8, "New password must be at least 8 characters"),
 });
 
-authRouter.patch("/me/password", requireAdminAuth, async (req, res) => {
+authRouter.patch("/me/password", requireSignIn, async (req, res) => {
   const parsed = changePasswordSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid request", details: parsed.error.flatten() });

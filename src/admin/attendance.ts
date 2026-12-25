@@ -1,9 +1,9 @@
 import { Request, Response, Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db/client";
-import { resolveCompanyScope } from "../middleware/requireAdminAuth";
+import { requireAdminAuth, resolveCompanyScope } from "../middleware/requireAdminAuth";
 import { comparePins, loadDirectory, personKey } from "../people/directory";
-import { idSchema, isoDateSchema, nameSchema, oneCompany } from "./requests";
+import { idSchema, isoDateSchema, managedGroupIds, nameSchema, oneCompany } from "./requests";
 import { dataTableQuerySchema, SortDir } from "../utils/datatable";
 import { getOrCreatePlatformSettings } from "../utils/retention";
 import {
@@ -82,12 +82,14 @@ async function rowsFor(req: Request, res: Response): Promise<{ query: ListQuery;
   }
 
   const scope = resolveCompanyScope(req, query.companyId);
+  const asked = query.groupId ? [query.groupId === "none" ? null : query.groupId] : undefined;
+  const managed = await managedGroupIds(req);
   let rows: AttendanceRow[];
   try {
     rows = await loadAttendance({
       companyId: scope.all ? undefined : scope.companyId,
       pin: query.pin,
-      groupIds: query.groupId ? [query.groupId === "none" ? null : query.groupId] : undefined,
+      groupIds: managed ? managed.filter((id) => !asked || asked.includes(id)) : asked,
       from: query.from,
       to: query.to,
     });
@@ -251,6 +253,9 @@ attendanceRouter.get("/export", async (req, res) => {
       : csv(DAY_COLUMNS, dayRows(rows, query))
   );
 });
+
+// Everything from here on is closed to managers.
+attendanceRouter.use(requireAdminAuth);
 
 // ---- Shifts and rules, one company at a time ----
 

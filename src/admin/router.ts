@@ -9,11 +9,11 @@ import { groupsRouter, peopleRouter } from "./people";
 import { rawRequestsRouter } from "./rawRequests";
 import { webhookTemplatesRouter } from "./webhookTemplates";
 import { settingsRouter } from "./settings";
-import { requireAdminAuth } from "../middleware/requireAdminAuth";
+import { requireAdminAuth, requireSignIn } from "../middleware/requireAdminAuth";
 import { APP_VERSION } from "../version";
 
 // Fully separate namespace + middleware stack from /iclock/*. authRouter
-// itself gates /me and /me/password with requireAdminAuth; /login and
+// itself gates /me and /me/password with requireSignIn; /login and
 // /logout stay public. Every other sub-router is protected as a whole.
 export const adminApiRouter = Router();
 
@@ -28,9 +28,10 @@ adminApiRouter.use("/companies", requireAdminAuth, companiesRouter);
 adminApiRouter.use("/admin-users", requireAdminAuth, adminUsersRouter);
 adminApiRouter.use("/devices", requireAdminAuth, devicesRouter);
 adminApiRouter.use("/punch-records", requireAdminAuth, punchRecordsRouter);
-adminApiRouter.use("/attendance", requireAdminAuth, attendanceRouter);
+// Managers reach these two, limited to their own groups.
+adminApiRouter.use("/attendance", requireSignIn, attendanceRouter);
+adminApiRouter.use("/groups", requireSignIn, groupsRouter);
 adminApiRouter.use("/people", requireAdminAuth, peopleRouter);
-adminApiRouter.use("/groups", requireAdminAuth, groupsRouter);
 // rawRequestsRouter applies its own requireSuperAdmin internally, on top of
 // requireAdminAuth here.
 adminApiRouter.use("/raw-requests", requireAdminAuth, rawRequestsRouter);

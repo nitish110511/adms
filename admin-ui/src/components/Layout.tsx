@@ -3,6 +3,7 @@ import { NavLink, Outlet, Navigate, useNavigate, useLocation } from "react-route
 import { SETUP_VIDEO_URL } from "../utils/links";
 import { useAuth } from "../context/AuthContext";
 import { getVersion } from "../api";
+import { ROLE_LABELS } from "../utils/people";
 
 export default function Layout() {
   const { user, loading, logout } = useAuth();
@@ -28,6 +29,11 @@ export default function Layout() {
   if (!user) return <Navigate to="/login" replace />;
   if (user.mustChangePassword && location.pathname !== "/change-password") {
     return <Navigate to="/change-password" replace />;
+  }
+  // The server refuses managers everything else; this only spares them the errors.
+  const isManager = user.role === "MANAGER";
+  if (isManager && !["/attendance", "/change-password"].includes(location.pathname)) {
+    return <Navigate to="/attendance" replace />;
   }
 
   return (
@@ -59,25 +65,33 @@ export default function Layout() {
         <aside className={`sidebar ${navOpen ? "open" : ""}`}>
           <h1>ADMS Admin</h1>
           <nav>
-            {user.role === "SUPER_ADMIN" && <NavLink to="/companies">Companies</NavLink>}
-            <NavLink to="/devices">Devices</NavLink>
-            <NavLink to="/unregistered-devices">Unregistered Devices</NavLink>
-            <NavLink to="/people">People</NavLink>
-            <NavLink to="/attendance">Attendance</NavLink>
-            <NavLink to="/punch-records">Punch Records</NavLink>
-            <NavLink to="/failed-webhooks">Failed Webhooks</NavLink>
-            <NavLink to="/raw-data">Raw Data Dump</NavLink>
-            {user.role === "SUPER_ADMIN" && <NavLink to="/raw-requests">Raw Request Log</NavLink>}
-            <NavLink to="/admin-users">Admin Users</NavLink>
-            {user.role === "SUPER_ADMIN" && <NavLink to="/settings">Settings</NavLink>}
+            {isManager ? (
+              <NavLink to="/attendance">Attendance</NavLink>
+            ) : (
+              <>
+                {user.role === "SUPER_ADMIN" && <NavLink to="/companies">Companies</NavLink>}
+                <NavLink to="/devices">Devices</NavLink>
+                <NavLink to="/unregistered-devices">Unregistered Devices</NavLink>
+                <NavLink to="/people">People</NavLink>
+                <NavLink to="/attendance">Attendance</NavLink>
+                <NavLink to="/punch-records">Punch Records</NavLink>
+                <NavLink to="/failed-webhooks">Failed Webhooks</NavLink>
+                <NavLink to="/raw-data">Raw Data Dump</NavLink>
+                {user.role === "SUPER_ADMIN" && <NavLink to="/raw-requests">Raw Request Log</NavLink>}
+                <NavLink to="/admin-users">Admin Users</NavLink>
+                {user.role === "SUPER_ADMIN" && <NavLink to="/settings">Settings</NavLink>}
+              </>
+            )}
             <NavLink to="/change-password">Change Password</NavLink>
-            <a href={SETUP_VIDEO_URL} target="_blank" rel="noopener noreferrer">
-              Setup Demo Video
-            </a>
+            {!isManager && (
+              <a href={SETUP_VIDEO_URL} target="_blank" rel="noopener noreferrer">
+                Setup Demo Video
+              </a>
+            )}
           </nav>
           <div className="user-info">
             <div>{user.email}</div>
-            <div>{user.role === "SUPER_ADMIN" ? "Super admin" : "Company admin"}</div>
+            <div>{ROLE_LABELS[user.role]}</div>
             <a
               href="#"
               onClick={async (e) => {

@@ -1,4 +1,5 @@
 import { FormEvent, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, ApiError, AttendanceShift, ListedPerson, PeopleDevice, PersonGroup, PersonLevel } from "../api";
 import { describeSkipped, LEVELS } from "../utils/people";
 import DeviceChoice from "./DeviceChoice";
@@ -142,6 +143,13 @@ export default function PersonDrawer({ companyId, person, nextPin, devices, grou
               </div>
             )}
           </div>
+
+          {level === "MANAGER" && (
+            <p className="muted" style={{ marginTop: 0 }}>
+              To let a manager sign in and see the attendance of their groups, add them under{" "}
+              <Link to="/admin-users">Admin Users</Link> too.
+            </p>
+          )}
 
           <div className="field">
             <label>{person ? "Send the name to" : "Send to"}</label>

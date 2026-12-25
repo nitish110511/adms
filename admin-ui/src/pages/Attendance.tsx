@@ -28,6 +28,7 @@ function describeShift(s: AttendanceShift): string {
 export default function Attendance() {
   const { user } = useAuth();
   const isSuperAdmin = user?.role === "SUPER_ADMIN";
+  const isManager = user?.role === "MANAGER";
   // Filters live in the address, so a view can be bookmarked or sent on.
   const [params, setParams] = useSearchParams();
   const [companies, setCompanies] = useState<CompanyOption[] | null>(null);
@@ -39,8 +40,10 @@ export default function Attendance() {
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
-    api.listCompanyOptions().then((r) => setCompanies(r.companies));
-  }, []);
+    // A manager has one company and no list to choose from.
+    if (isManager) setCompanies([]);
+    else api.listCompanyOptions().then((r) => setCompanies(r.companies));
+  }, [isManager]);
 
   const presets = useMemo(() => periods(), []);
   const view = params.get("view") === "totals" ? "totals" : "days";
@@ -50,7 +53,9 @@ export default function Attendance() {
   const pin = params.get("pin") ?? "";
   const groupId = params.get("groupId") ?? "";
   // With a single company there is nothing to choose.
-  const companyId = params.get("companyId") || (companies?.length === 1 ? companies[0].id : "");
+  const companyId = isManager
+    ? user.companyId!
+    : params.get("companyId") || (companies?.length === 1 ? companies[0].id : "");
   const company = companies?.find((c) => c.id === companyId);
   const period = presets.find((p) => p.from === from && p.to === to);
 
@@ -68,10 +73,10 @@ export default function Attendance() {
     setGroups([]);
     if (!companyId) return;
     let stale = false;
-    Promise.all([api.getAttendanceSettings(companyId), api.listGroups(companyId)]).then(
+    Promise.all([isManager ? null : api.getAttendanceSettings(companyId), api.listGroups(companyId)]).then(
       ([s, g]) => {
         if (stale) return;
-        setSettings(s.settings);
+        setSettings(s && s.settings);
         setGroups(g.groups);
       },
       // The table shows its own error; the rules button just stays off.
@@ -80,7 +85,7 @@ export default function Attendance() {
     return () => {
       stale = true;
     };
-  }, [companyId]);
+  }, [companyId, isManager]);
 
   const filters: AttendanceQuery = {
     companyId: companyId || undefined,
@@ -132,22 +137,24 @@ export default function Attendance() {
     showGroup: !companyId || groups.length > 0,
     controls,
     onSummary: setSummary,
-    onChangeShift: setPerson,
+    onChangeShift: isManager ? undefined : setPerson,
   };
 
   return (
     <div>
       <div className="toolbar">
         <h2 style={{ margin: 0 }}>Attendance</h2>
-        <button
-          type="button"
-          className="btn"
-          disabled={!settings}
-          title={settings ? undefined : "Choose a company first"}
-          onClick={() => setEditingRules(true)}
-        >
-          <Settings2 size={14} aria-hidden /> Shifts &amp; rules
-        </button>
+        {!isManager && (
+          <button
+            type="button"
+            className="btn"
+            disabled={!settings}
+            title={settings ? undefined : "Choose a company first"}
+            onClick={() => setEditingRules(true)}
+          >
+            <Settings2 size={14} aria-hidden /> Shifts &amp; rules
+          </button>
+        )}
       </div>
 
       <div className="filters">
@@ -188,7 +195,7 @@ export default function Attendance() {
         </div>
         <DateField id="attendance-from" label="From" value={from} onChange={(date) => set({ from: date })} />
         <DateField id="attendance-to" label="To" value={to} onChange={(date) => set({ to: date })} />
-        {groups.length > 0 && (
+        {groups.length > (isManager ? 1 : 0) && (
           <div className="field">
             <label htmlFor="attendance-group">Group</label>
             <select id="attendance-group" value={groupId} onChange={(e) => set({ groupId: e.target.value })}>
@@ -198,7 +205,7 @@ export default function Attendance() {
                   {g.name}
                 </option>
               ))}
-              <option value="none">No group</option>
+              {!isManager && <option value="none">No group</option>}
             </select>
           </div>
         )}

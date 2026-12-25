@@ -21,6 +21,18 @@ const noControl = (v: string) => !/\p{Cc}/u.test(v);
 export const idSchema = z.string().min(1).max(50).refine(noControl);
 export const nameSchema = (max: number) => z.string().trim().min(1, "Fill in the name").max(max).refine(noControl);
 
+// The groups a manager sees, or undefined for an admin, who sees everyone. Read
+// on every request, so a change applies at once and not at the next sign-in.
+export async function managedGroupIds(req: Request): Promise<string[] | undefined> {
+  const { id, role, companyId } = req.adminUser!;
+  if (role !== "MANAGER") return undefined;
+  const groups = await prisma.adminUserGroup.findMany({
+    where: { adminUserId: id, group: { companyId: companyId! } },
+    select: { groupId: true },
+  });
+  return groups.map((g) => g.groupId);
+}
+
 // The company a request is about, or a 400. Company admins always get their
 // own, whatever they ask for.
 export async function oneCompany(req: Request, res: Response, requested: unknown): Promise<string | null> {

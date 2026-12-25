@@ -22,7 +22,8 @@ interface Props {
   // View switch and person filter, shown beside the search box.
   controls: ReactNode;
   onSummary: (summary: AttendanceSummary) => void;
-  onChangeShift: (person: PersonRef) => void;
+  // Left out for managers, who can only look.
+  onChangeShift?: (person: PersonRef) => void;
 }
 
 // What the two tables share: loading, the summary above them, and a download
@@ -188,12 +189,18 @@ export function AttendanceDaysTable({ showCompany, showGroup, onChangeShift, ...
       cellClassName: "num",
       render: (d) => <span className="muted">{d.punches.map(time).join(" · ")}</span>,
     },
-    {
-      key: "actions",
-      header: "",
-      cellClassName: "actions-cell",
-      render: (d) => <IconButton icon={CalendarClock} label="Change shift" onClick={() => onChangeShift(d)} />,
-    },
+    ...(onChangeShift
+      ? [
+          {
+            key: "actions",
+            header: "",
+            cellClassName: "actions-cell",
+            render: (d: AttendanceDay) => (
+              <IconButton icon={CalendarClock} label="Change shift" onClick={() => onChangeShift(d)} />
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -250,7 +257,7 @@ export function AttendanceTotalsTable({
       render: (t) => (
         <>
           <IconButton icon={List} label="See days" onClick={() => onShowDays(t)} />
-          <IconButton icon={CalendarClock} label="Change shift" onClick={() => onChangeShift(t)} />
+          {onChangeShift && <IconButton icon={CalendarClock} label="Change shift" onClick={() => onChangeShift(t)} />}
         </>
       ),
     },

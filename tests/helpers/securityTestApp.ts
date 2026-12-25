@@ -32,7 +32,7 @@ export async function createCompany(): Promise<TestCompany> {
   return company;
 }
 
-export type Role = "SUPER_ADMIN" | "COMPANY_ADMIN";
+export type Role = "SUPER_ADMIN" | "COMPANY_ADMIN" | "MANAGER";
 
 export interface TestAdmin {
   id: string;

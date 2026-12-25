@@ -1,10 +1,11 @@
+import type { AdminRole } from "@prisma/client";
 import jwt from "jsonwebtoken";
 import { config } from "../config";
 
 export interface AdminTokenPayload {
   sub: string;
   email: string;
-  role: "SUPER_ADMIN" | "COMPANY_ADMIN";
+  role: AdminRole;
   companyId: string | null;
 }
 

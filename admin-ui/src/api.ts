@@ -65,16 +65,21 @@ export interface Paginated<T> {
   pageSize: number;
 }
 
+// A manager only sees the attendance of their own groups.
+export type AdminRole = "SUPER_ADMIN" | "COMPANY_ADMIN" | "MANAGER";
+
 export interface AdminUserSummary {
   id: string;
   email: string;
-  role: "SUPER_ADMIN" | "COMPANY_ADMIN";
+  role: AdminRole;
   companyId: string | null;
   mustChangePassword: boolean;
   // Only on the admin-users list.
   emailVerified?: boolean;
   emailVerifiedAt?: string | null;
   createdAt?: string;
+  // The groups a manager sees.
+  groups?: { id: string; name: string }[];
 }
 
 export interface Company {
@@ -471,9 +476,15 @@ export const api = {
 
   listAdminUsers: (params: { companyId?: string; role?: string } & TableParams = {}) =>
     get<{ adminUsers: AdminUserSummary[] } & Paginated<AdminUserSummary>>(`/admin-users${buildQuery({ ...params })}`),
-  createAdminUser: (data: { email: string; password: string; role: string; companyId: string | null }) =>
+  createAdminUser: (data: {
+    email: string;
+    password: string;
+    role: AdminRole;
+    companyId: string | null;
+    groupIds?: string[];
+  }) =>
     post<{ adminUser: AdminUserSummary }>("/admin-users", data),
-  updateAdminUser: (id: string, data: Partial<{ email: string; role: string; companyId: string | null }>) =>
+  updateAdminUser: (id: string, data: Partial<{ email: string; role: AdminRole; companyId: string | null; groupIds: string[] }>) =>
     patch<{ adminUser: AdminUserSummary }>(`/admin-users/${id}`, data),
   deleteAdminUser: (id: string) => del<{ ok: true }>(`/admin-users/${id}`),
   resetAdminUserPassword: (id: string, newPassword: string) =>

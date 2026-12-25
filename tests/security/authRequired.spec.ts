@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import request from "supertest";
 import { app } from "../helpers/securityTestApp";
 import { config } from "../../src/config";
+import { PROTECTED_ENDPOINTS } from "../helpers/protectedEndpoints";
 
 // Every /api/admin/* route except the handful that are deliberately public
 // (login, signup, signup-status, verify-email, resend-verification,
@@ -19,86 +20,6 @@ import { config } from "../../src/config";
 // test that keeps it true as routes are added or refactored. Path params
 // are placeholders: auth must be rejected before any :id/:serialNumber is
 // ever looked up, so nothing here depends on a real fixture existing.
-
-const PLACEHOLDER = "nonexistent-id-00000000000000000";
-
-interface Endpoint {
-  method: "get" | "post" | "patch" | "delete";
-  path: string;
-}
-
-const PROTECTED_ENDPOINTS: Endpoint[] = [
-  // auth.ts
-  { method: "get", path: "/api/admin/auth/me" },
-  { method: "patch", path: "/api/admin/auth/me/password" },
-  // companies.ts
-  { method: "get", path: "/api/admin/companies/options" },
-  { method: "get", path: "/api/admin/companies" },
-  { method: "get", path: `/api/admin/companies/${PLACEHOLDER}` },
-  { method: "post", path: "/api/admin/companies" },
-  { method: "patch", path: `/api/admin/companies/${PLACEHOLDER}` },
-  { method: "delete", path: `/api/admin/companies/${PLACEHOLDER}` },
-  // adminUsers.ts
-  { method: "get", path: "/api/admin/admin-users" },
-  { method: "post", path: "/api/admin/admin-users" },
-  { method: "patch", path: `/api/admin/admin-users/${PLACEHOLDER}` },
-  { method: "delete", path: `/api/admin/admin-users/${PLACEHOLDER}` },
-  { method: "post", path: `/api/admin/admin-users/${PLACEHOLDER}/reset-password` },
-  // devices.ts
-  { method: "get", path: "/api/admin/devices/unregistered-pings" },
-  { method: "delete", path: `/api/admin/devices/unregistered-pings/${PLACEHOLDER}` },
-  { method: "post", path: "/api/admin/devices/unregistered-pings/delete-bulk" },
-  { method: "get", path: "/api/admin/devices/options" },
-  { method: "post", path: "/api/admin/devices/claim" },
-  { method: "get", path: "/api/admin/devices" },
-  { method: "get", path: `/api/admin/devices/${PLACEHOLDER}` },
-  { method: "post", path: "/api/admin/devices" },
-  { method: "patch", path: `/api/admin/devices/${PLACEHOLDER}` },
-  { method: "post", path: `/api/admin/devices/${PLACEHOLDER}/test-webhook` },
-  { method: "post", path: `/api/admin/devices/${PLACEHOLDER}/commands` },
-  { method: "get", path: `/api/admin/devices/${PLACEHOLDER}/commands` },
-  { method: "get", path: `/api/admin/devices/${PLACEHOLDER}/raw-logs` },
-  { method: "delete", path: `/api/admin/devices/${PLACEHOLDER}/raw-logs/${PLACEHOLDER}` },
-  { method: "post", path: `/api/admin/devices/${PLACEHOLDER}/raw-logs/delete-bulk` },
-  { method: "delete", path: `/api/admin/devices/${PLACEHOLDER}` },
-  // punchRecords.ts
-  { method: "get", path: "/api/admin/punch-records" },
-  { method: "get", path: "/api/admin/punch-records/failed" },
-  { method: "get", path: `/api/admin/punch-records/${PLACEHOLDER}/deliveries` },
-  { method: "post", path: `/api/admin/punch-records/${PLACEHOLDER}/retry` },
-  { method: "post", path: "/api/admin/punch-records/retry-bulk" },
-  { method: "delete", path: `/api/admin/punch-records/${PLACEHOLDER}` },
-  { method: "post", path: "/api/admin/punch-records/delete-bulk" },
-  // rawRequests.ts
-  { method: "get", path: "/api/admin/raw-requests" },
-  { method: "post", path: "/api/admin/raw-requests/delete-bulk" },
-  { method: "delete", path: `/api/admin/raw-requests/${PLACEHOLDER}` },
-  // attendance.ts
-  { method: "get", path: "/api/admin/attendance" },
-  { method: "get", path: "/api/admin/attendance/export" },
-  { method: "get", path: "/api/admin/attendance/settings" },
-  { method: "patch", path: "/api/admin/attendance/settings" },
-  { method: "get", path: `/api/admin/attendance/people/${PLACEHOLDER}` },
-  { method: "post", path: `/api/admin/attendance/people/${PLACEHOLDER}/changes` },
-  { method: "delete", path: `/api/admin/attendance/people/${PLACEHOLDER}/changes/${PLACEHOLDER}` },
-  // people.ts
-  { method: "get", path: "/api/admin/people" },
-  { method: "post", path: "/api/admin/people" },
-  { method: "patch", path: `/api/admin/people/${PLACEHOLDER}` },
-  { method: "delete", path: `/api/admin/people/${PLACEHOLDER}` },
-  { method: "post", path: "/api/admin/people/group" },
-  { method: "post", path: "/api/admin/people/shift" },
-  { method: "post", path: "/api/admin/people/send" },
-  { method: "post", path: "/api/admin/people/load" },
-  { method: "get", path: "/api/admin/groups" },
-  { method: "patch", path: "/api/admin/groups" },
-  // webhookTemplates.ts
-  { method: "get", path: "/api/admin/webhook-templates" },
-  // settings.ts
-  { method: "get", path: "/api/admin/settings" },
-  { method: "patch", path: "/api/admin/settings" },
-  { method: "post", path: "/api/admin/settings/smtp/test" },
-];
 
 function expiredToken(): string {
   return jwt.sign(

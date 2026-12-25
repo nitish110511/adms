@@ -12,6 +12,18 @@ backward-compatible features, PATCH for backward-compatible fixes.
 > **2.3.0** onward, every change that lands gets its own version bump and
 > its own entry here, in the same commit as the change itself.
 
+## [2.27.0] - 2026-12-25
+
+### Added
+
+- **Managers can sign in.** A new role in Admin Users, **Manager**, sees one
+  page: the attendance of the groups chosen for them, with the download, and
+  can change nothing. Every other page and API route refuses them. A change of
+  their groups applies at once, without signing in again.
+- Company admins can add managers for their own company, change their groups,
+  reset their password and delete them. Other admin accounts stay out of their
+  reach as before.
+
 ## [2.26.1] - 2026-12-25
 
 ### Fixed

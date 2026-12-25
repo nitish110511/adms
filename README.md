@@ -20,6 +20,8 @@ or any webhook URL).
 2. The server stores it under your company and shows it in an admin panel.
 3. Each punch is forwarded to your webhook (e.g. ERPNext Employee Checkin),
    with automatic retries if your system is temporarily down.
+4. The **Attendance** page turns the punches into days: in, out, hours, late,
+   absent, by group, with an Excel download. No other software needed.
 
 Works with any device that supports ZKTeco's "Cloud Server" (ADMS / push)
 setting — ZKTeco X100-C, SpeedFace, EFace, eSSL models, and similar.
@@ -48,6 +50,10 @@ walks through the whole process below.
 4. **Add a webhook** (optional). In **Devices → Webhook**, enter the URL
    where punches should be sent — or pick the **ERPNext** template and fill
    in your site and API keys. Use **Send test webhook** to check it works.
+5. **Set up attendance** (optional). In **Attendance → Shifts & rules**, enter
+   your shift times, weekly off and holidays. On the **People** page, give
+   everyone a name and a group, or add new people and send them to the device.
+   Managers can get their own sign-in under **Admin Users**.
 
 That's it — punches now show up in **Punch Records** and flow to your webhook.
 

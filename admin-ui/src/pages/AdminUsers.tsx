@@ -1,11 +1,14 @@
 import { FormEvent, useEffect, useState } from "react";
-import { api, AdminUserSummary, ApiError, CompanyOption } from "../api";
+import { api, AdminRole, AdminUserSummary, ApiError, CompanyOption, PersonGroup } from "../api";
 import { useAuth } from "../context/AuthContext";
 import DataTable, { Column } from "../components/DataTable";
 import { useDataTable } from "../hooks/useDataTable";
-import { KeyRound, Trash2 } from "lucide-react";
+import { KeyRound, Trash2, Users } from "lucide-react";
 import IconButton from "../components/IconButton";
+import GroupChoice from "../components/GroupChoice";
+import ManagerGroupsDrawer from "../components/ManagerGroupsDrawer";
 import { formatDateTime } from "../utils/dateFormat";
+import { ROLE_LABELS } from "../utils/people";
 
 export default function AdminUsers() {
   const { user } = useAuth();
@@ -32,8 +35,12 @@ export default function AdminUsers() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [role, setRole] = useState<"SUPER_ADMIN" | "COMPANY_ADMIN">("COMPANY_ADMIN");
+  const [role, setRole] = useState<AdminRole>("COMPANY_ADMIN");
   const [companyId, setCompanyId] = useState("");
+  // For a manager: the company's groups, and those they will see.
+  const [groups, setGroups] = useState<PersonGroup[] | null>(null);
+  const [groupIds, setGroupIds] = useState<string[]>([]);
+  const [groupsTarget, setGroupsTarget] = useState<AdminUserSummary | null>(null);
   const [creating, setCreating] = useState(false);
 
   const [resetTarget, setResetTarget] = useState<string | null>(null);
@@ -47,6 +54,20 @@ export default function AdminUsers() {
     });
   }, []);
 
+  useEffect(() => {
+    setGroups(null);
+    setGroupIds([]);
+    if (role !== "MANAGER" || !companyId) return;
+    let stale = false;
+    api.listGroups(companyId).then(
+      (r) => !stale && setGroups(r.groups),
+      () => !stale && setError("Failed to load the groups")
+    );
+    return () => {
+      stale = true;
+    };
+  }, [role, companyId]);
+
   const load = table.reload;
 
   async function onCreate(e: FormEvent) {
@@ -56,6 +77,10 @@ export default function AdminUsers() {
       setError("Password and confirmation do not match");
       return;
     }
+    if (role === "MANAGER" && groupIds.length === 0) {
+      setError("Choose at least one group for the manager");
+      return;
+    }
     setCreating(true);
     try {
       await api.createAdminUser({
@@ -63,10 +88,12 @@ export default function AdminUsers() {
         password,
         role,
         companyId: role === "SUPER_ADMIN" ? null : companyId,
+        groupIds: role === "MANAGER" ? groupIds : undefined,
       });
       setEmail("");
       setPassword("");
       setConfirmPassword("");
+      setGroupIds([]);
       table.setPage(1);
       await load();
     } catch (err) {
@@ -104,6 +131,9 @@ export default function AdminUsers() {
     }
   }
 
+  // A company admin runs their managers, but no other admin.
+  const canChange = (u: AdminUserSummary) => user?.role === "SUPER_ADMIN" || u.role === "MANAGER";
+
   const columns: Column<AdminUserSummary>[] = [
     { key: "email", header: "Email", sortable: true, render: (u) => u.email },
     {
@@ -131,7 +161,14 @@ export default function AdminUsers() {
       key: "role",
       header: "Role",
       sortable: true,
-      render: (u) => (u.role === "SUPER_ADMIN" ? "Super admin" : "Company admin"),
+      render: (u) => (
+        <>
+          {ROLE_LABELS[u.role]}
+          {u.role === "MANAGER" && (
+            <span className="cell-note">{u.groups?.map((g) => g.name).join(", ") || "no groups"}</span>
+          )}
+        </>
+      ),
     },
     {
       key: "company",
@@ -145,10 +182,13 @@ export default function AdminUsers() {
       cellClassName: "actions-cell",
       render: (u) => (
         <>
-          {user?.role === "SUPER_ADMIN" && (
+          {u.role === "MANAGER" && (
+            <IconButton icon={Users} label="Change groups" onClick={() => setGroupsTarget(u)} />
+          )}
+          {canChange(u) && (
             <IconButton icon={KeyRound} label="Reset password" onClick={() => setResetTarget(u.id)} />
           )}
-          {user?.role === "SUPER_ADMIN" && u.id !== user.id && (
+          {canChange(u) && u.id !== user?.id && (
             <IconButton icon={Trash2} label="Delete" variant="danger" onClick={() => onDelete(u.id)} />
           )}
         </>
@@ -193,16 +233,15 @@ export default function AdminUsers() {
             </div>
           </div>
           <div className="form-row">
-            {user?.role === "SUPER_ADMIN" && (
-              <div className="field">
-                <label>Role</label>
-                <select value={role} onChange={(e) => setRole(e.target.value as any)}>
-                  <option value="COMPANY_ADMIN">Company admin</option>
-                  <option value="SUPER_ADMIN">Super admin</option>
-                </select>
-              </div>
-            )}
-            {role === "COMPANY_ADMIN" && (
+            <div className="field">
+              <label>Role</label>
+              <select value={role} onChange={(e) => setRole(e.target.value as AdminRole)}>
+                <option value="COMPANY_ADMIN">Company admin</option>
+                <option value="MANAGER">Manager (sees attendance of their groups)</option>
+                {user?.role === "SUPER_ADMIN" && <option value="SUPER_ADMIN">Super admin</option>}
+              </select>
+            </div>
+            {role !== "SUPER_ADMIN" && (
               <div className="field">
                 <label>Company</label>
                 <select value={companyId} onChange={(e) => setCompanyId(e.target.value)} required>
@@ -215,6 +254,12 @@ export default function AdminUsers() {
               </div>
             )}
           </div>
+          {role === "MANAGER" && groups && (
+            <div className="field">
+              <label>Groups they see</label>
+              <GroupChoice groups={groups} chosen={groupIds} onChange={setGroupIds} />
+            </div>
+          )}
           <button className="btn btn-primary" type="submit" disabled={creating}>
             {creating ? "Creating…" : "Create admin user"}
           </button>
@@ -250,6 +295,7 @@ export default function AdminUsers() {
                   <option value="">All roles</option>
                   <option value="SUPER_ADMIN">Super admin</option>
                   <option value="COMPANY_ADMIN">Company admin</option>
+                  <option value="MANAGER">Manager</option>
                 </select>
               )}
               {user?.role === "SUPER_ADMIN" && (
@@ -271,6 +317,10 @@ export default function AdminUsers() {
           }
         />
       </div>
+
+      {groupsTarget && (
+        <ManagerGroupsDrawer manager={groupsTarget} onClose={() => setGroupsTarget(null)} onSaved={load} />
+      )}
 
       {resetTarget && (
         <div className="modal-overlay" onClick={() => setResetTarget(null)}>

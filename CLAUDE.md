@@ -91,6 +91,11 @@ reading it all.
   endpoint must AND the caller's company scope; foreign IDs in bulk arrays are
   silently dropped, not 500'd. A COMPANY_ADMIN with no company must never be
   treated as "no filter" (a past cross-company leak, 2.0.4).
+- `MANAGER` (2.27.0) sees only the attendance of their groups
+  (`admin_user_groups`), read-only. `requireAdminAuth` refuses them, so new
+  routes are closed by default; a route mounted with `requireSignIn` must limit
+  them with `managedGroupIds()`. No groups means nobody, never "no filter".
+  Not to be confused with `Person.level`, which grants nothing.
 - Company slugs are immutable after creation (changing one orphans devices'
   configured URLs), looked up case-insensitively, and reserved words
   (admin/api/health) can never be slugs.

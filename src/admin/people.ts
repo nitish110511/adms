@@ -6,8 +6,9 @@ import { loadRules, loadShiftChanges } from "../attendance/data";
 import { zonedWallClockNow } from "../adms/timezone";
 import { comparePins, DirectoryDevice, DirectoryPerson, loadDirectory, personKey } from "../people/directory";
 import { devicePeople, loadFromDevices, removeFromDevices, sendToDevices, syncStates } from "../people/deviceSync";
+import { requireAdminAuth } from "../middleware/requireAdminAuth";
 import { dataTableQuerySchema } from "../utils/datatable";
-import { idSchema, isoDateSchema, nameSchema, oneCompany } from "./requests";
+import { idSchema, isoDateSchema, managedGroupIds, nameSchema, oneCompany } from "./requests";
 
 // People and groups, always for one company at a time.
 export const peopleRouter = Router();
@@ -277,19 +278,20 @@ peopleRouter.post("/load", async (req, res) => {
 
 // ---- Groups, saved together ----
 
-async function publicGroups(companyId: string) {
+async function publicGroups(companyId: string, ids?: string[]) {
   const groups = await prisma.personGroup.findMany({
-    where: { companyId },
+    where: { companyId, id: ids && { in: ids } },
     orderBy: [{ name: "asc" }, { id: "asc" }],
     select: { id: true, name: true, _count: { select: { people: true } } },
   });
   return groups.map((g) => ({ id: g.id, name: g.name, people: g._count.people }));
 }
 
+// Managers get only their own.
 groupsRouter.get("/", async (req, res) => {
   const companyId = await oneCompany(req, res, req.query.companyId);
   if (!companyId) return;
-  res.json({ groups: await publicGroups(companyId) });
+  res.json({ groups: await publicGroups(companyId, await managedGroupIds(req)) });
 });
 
 const groupsSchema = z.object({
@@ -297,7 +299,7 @@ const groupsSchema = z.object({
   groups: z.array(z.object({ id: idSchema.nullable(), name: nameSchema(50) })).max(200),
 });
 
-groupsRouter.patch("/", async (req, res) => {
+groupsRouter.patch("/", requireAdminAuth, async (req, res) => {
   const parsed = groupsSchema.safeParse(req.body);
   if (!parsed.success) return invalid(res, parsed.error);
   const { groups } = parsed.data;
