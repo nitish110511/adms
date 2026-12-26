@@ -111,7 +111,10 @@ const save = (admin: TestAdmin, body: object) =>
 const saveShifts = async (admin: TestAdmin, shifts: object[], extra: object = {}) => {
   const res = await save(admin, { repeatMinutes: 5, holidays: [], shifts, ...extra });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
-  return res.body.settings as { shifts: { id: string; name: string; isDefault: boolean }[]; saved: boolean };
+  return res.body.settings as {
+    shifts: { id: string; name: string; isDefault: boolean; firstLastOnly: boolean }[];
+    saved: boolean;
+  };
 };
 
 describe("daily attendance", () => {
@@ -227,7 +230,7 @@ describe("shifts and rules", () => {
       saved: false,
       repeatMinutes: 5,
       holidays: [],
-      shifts: [{ id: null, start: "07:00", isDefault: true }],
+      shifts: [{ id: null, start: "07:00", isDefault: true, firstLastOnly: false }],
     });
 
     const saved = await saveShifts(adminA, [DAY_SHIFT, NIGHT_SHIFT], {
@@ -253,6 +256,41 @@ describe("shifts and rules", () => {
     expect(edited.shifts[1].id).toBe(dayShift.id);
     expect(await prisma.shift.findUnique({ where: { id: nightShift.id } })).toBeNull();
     expect(await prisma.shift.count({ where: { companyId: companyB.id } })).toBe(1);
+  });
+
+  it("counts only the first and last punch on a shift set to that, and keeps the others in sight", async () => {
+    const clocks = ["07:00", "08:00", "11:00", "16:00", "17:30"];
+    const times = clocks.map((c) => Date.parse(`2026-12-07T${c}:00Z`));
+    await punch(gate.id, "7", ...clocks.map((c) => `2026-12-07 ${c}`));
+    try {
+      const range = { from: "2026-12-07", to: "2026-12-07", pin: "7" };
+      const [{ id }] = (await saveShifts(adminA, [DAY_SHIFT])).shifts;
+      expect((await get(adminA, "", range)).body.days[0]).toMatchObject({
+        status: "MISSING_PUNCH",
+        punches: times,
+        between: [],
+      });
+
+      expect((await saveShifts(adminA, [{ ...DAY_SHIFT, id, firstLastOnly: true }])).shifts[0].firstLastOnly).toBe(
+        true
+      );
+      expect((await get(adminA, "", range)).body.days[0]).toMatchObject({
+        status: "PRESENT",
+        hours: 8.5,
+        punches: [times[0], times[4]],
+        between: times.slice(1, 4),
+      });
+      const csv = await get(adminA, "/export", range);
+      expect(csv.text).toContain(",07:00,17:30,8.5,Present,,,,,07:00 08:00 11:00 16:00 17:30,");
+
+      // Left out, as by a page opened before the update, it stays as it is.
+      const kept = await saveShifts(adminA, [{ ...DAY_SHIFT, id }, NIGHT_SHIFT]);
+      expect(kept.shifts.map((s) => s.firstLastOnly)).toEqual([true, false]);
+      const off = await saveShifts(adminA, [{ ...DAY_SHIFT, id, firstLastOnly: false }]);
+      expect(off.shifts[0].firstLastOnly).toBe(false);
+    } finally {
+      await prisma.punchRecord.deleteMany({ where: { deviceId: gate.id, devicePin: "7" } });
+    }
   });
 
   it("explains what is wrong with a shift instead of saving it", async () => {

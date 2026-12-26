@@ -142,6 +142,11 @@ function Punches({ day }: { day: AttendanceDay }) {
             </Fragment>
           );
         })}
+      {day.between.length > 0 && (
+        <span className="cell-note" title={day.between.map(time).join(" · ")}>
+          {day.between.length} in between not counted
+        </span>
+      )}
     </span>
   );
 }
@@ -297,7 +302,7 @@ export function AttendanceTotalsTable({
     number("halfDay", "Half day", "Days with the hours of a half day"),
     number("shortDay", "Short day", "Days they came in for less than a half day"),
     number("absent", "Absent", "Working days with no punches"),
-    number("missingPunch", "Missing punch", "Days with an odd number of punches. Their hours aren't counted."),
+    number("missingPunch", "Missing punch", "Days on which a punch was missed. Their hours aren't counted."),
     number("daysOff", "Days off", "Weekly offs and holidays without work"),
     number("workedOnDayOff", "Worked on day off", "Weekly offs and holidays with punches"),
     number("lateDays", "Late", "Days they came in late"),

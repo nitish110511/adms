@@ -37,15 +37,32 @@ export function closedBecause(day: DayDetail): string | null {
 
 const RESULT_SET = "The result of this day was set by hand, so its punches don't count. Undo that first";
 
+// On a shift where only the first and the last punch count: those two, once the
+// day has both.
+function firstAndLast(day: DayDetail): [number, number] | null {
+  if (!day.shift?.firstLastOnly) return null;
+  const times = day.punches.flatMap((p) => (p.state === "IGNORED" ? [] : [p.time]));
+  const [first, last] = [Math.min(...times), Math.max(...times)];
+  return last - first > day.repeatMinutes * MINUTE ? [first, last] : null;
+}
+
 function cantAdd(day: DayDetail, time: number): string | null {
   if (day.resultSet) return RESULT_SET;
   if (time > day.now) return `${clockText(time)} hasn't come yet`;
+  // A new first or last punch takes the place of the old one, however close.
+  const repeatMinutes = firstAndLast(day) ? 0 : day.repeatMinutes;
   // A punch has seconds and a time typed in doesn't, so "the same" is a minute.
-  const gap = Math.max(day.repeatMinutes * MINUTE, MINUTE - 1);
+  const gap = Math.max(repeatMinutes * MINUTE, MINUTE - 1);
   const near = day.punches.find((p) => p.state !== "IGNORED" && Math.abs(p.time - time) <= gap);
   if (!near) return null;
-  const repeat = day.repeatMinutes > 0 ? `, and a second one within ${day.repeatMinutes} minutes doesn't count` : "";
+  const repeat = repeatMinutes > 0 ? `, and a second one within ${repeatMinutes} minutes doesn't count` : "";
   return `There is already a punch at ${clockText(near.time)}${repeat}`;
+}
+
+function inBetween(day: DayDetail, time: number): string | null {
+  const both = firstAndLast(day);
+  if (!both || time <= both[0] || time >= both[1]) return null;
+  return `Only the first and last punch count on this shift, and ${clockText(time)} is between them`;
 }
 
 function cantIgnore(day: DayDetail, time: number): string | null {
@@ -53,6 +70,9 @@ function cantIgnore(day: DayDetail, time: number): string | null {
   const punch = day.punches.find((p) => p.time === time);
   if (!punch) return "That punch isn't part of this day";
   if (punch.byHand) return "That punch was added by hand. Undo that correction instead";
+  if (punch.state === "BETWEEN") {
+    return `The punch at ${clockText(time)} isn't the first or last of the day, so it doesn't count anyway`;
+  }
   return punch.state === "COUNTED" ? null : `The punch at ${clockText(time)} is already ignored`;
 }
 
@@ -60,7 +80,7 @@ function cantIgnore(day: DayDetail, time: number): string | null {
 // anyone else's finished day it would only make a punch go missing.
 function unpaired(day: DayDetail, added: number): string | null {
   const counted = day.punches.filter((p) => p.state === "COUNTED").length;
-  if (day.now < day.end || counted % 2 === 0) return null;
+  if (day.now < day.end || counted % 2 === 0 || firstAndLast(day)) return null;
   return counted === added ? "They have no other punch on this day" : "Their punches are already complete";
 }
 
@@ -85,6 +105,10 @@ function plan(
       if (problem) return problem;
       day.punches.push({ time, byHand: true, device: null, state: "COUNTED" });
       rows.push({ kind: change.kind, punchTime: new Date(time) });
+    }
+    for (const { punchTime } of rows) {
+      const problem = inBetween(day, punchTime.getTime());
+      if (problem) return problem;
     }
     return (several && unpaired(day, rows.length)) || rows;
   }
@@ -167,7 +191,7 @@ function outdated(day: DayDetail, request: AttendanceCorrection): string | null 
   const time = request.punchTime!.getTime();
   if (time < day.start || time >= day.end)
     return "Their shift has changed since, and this punch no longer belongs here";
-  return request.kind === "ADD_PUNCH" ? cantAdd(day, time) : cantIgnore(day, time);
+  return request.kind === "ADD_PUNCH" ? (cantAdd(day, time) ?? inBetween(day, time)) : cantIgnore(day, time);
 }
 
 // Approves or rejects requests. Those that no longer fit stay as they are, for

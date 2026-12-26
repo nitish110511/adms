@@ -373,6 +373,7 @@ describe("attendance answers odd input with a 400, never a 500", () => {
     ["nothing", {}],
     ["a NUL in a name", { repeatMinutes: 5, holidays: [], shifts: [{ ...SHIFT, name: "Day\0" }] }],
     ["a NUL in an id", { repeatMinutes: 5, holidays: [], shifts: [{ ...SHIFT, id: "\0" }] }],
+    ["a yes for a setting", { repeatMinutes: 5, holidays: [], shifts: [{ ...SHIFT, firstLastOnly: "yes" }] }],
     ["year 0", { repeatMinutes: 5, holidays: [{ date: "0000-01-01", name: "x" }], shifts: [SHIFT] }],
     ["a number too small to matter", { repeatMinutes: 5, holidays: [], shifts: [{ ...SHIFT, halfDayHours: 1e-320 }] }],
     ["a weekday that isn't one", { repeatMinutes: 5, holidays: [], shifts: [{ ...SHIFT, weeklyOff: [7] }] }],

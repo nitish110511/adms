@@ -302,6 +302,8 @@ export interface AttendanceDay {
   level: PersonLevel;
   shift: string;
   punches: number[];
+  // On a shift where only the first and last punch count, those between them.
+  between: number[];
   firstIn: number | null;
   lastOut: number | null;
   hours: number | null;
@@ -370,7 +372,12 @@ export interface AttendanceDayDetail {
   start: number;
   end: number;
   // No device: added by hand, or the punch record was deleted since.
-  punches: { time: number; byHand: boolean; device: string | null; state: "COUNTED" | "REPEATED" | "IGNORED" }[];
+  punches: {
+    time: number;
+    byHand: boolean;
+    device: string | null;
+    state: "COUNTED" | "REPEATED" | "BETWEEN" | "IGNORED";
+  }[];
   // Null when the day isn't in the list, e.g. before their first punch.
   row: Omit<AttendanceDay, "groupId" | "group" | "level" | "waiting"> | null;
   // Why nothing can be corrected on it, if so.
@@ -478,6 +485,8 @@ export interface AttendanceShift {
   halfDayHours: number;
   graceMinutes: number;
   weeklyOff: number[];
+  // Only the first and the last punch of a day count.
+  firstLastOnly: boolean;
   isDefault: boolean;
 }
 

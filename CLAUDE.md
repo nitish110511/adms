@@ -158,6 +158,10 @@ reading it all.
   `/companies/<slug>/…` (`CompanyPage`). Never list people of several companies
   together.
 - Shift changes are dated: never overwrite the shift of past days.
+- Which punches count on a day is decided in `punchDays()` only. It leaves out
+  repeats, and on a shift with `firstLastOnly` (2.32.0) everything between the first
+  and last. Those stay in `AttendanceDay.between`, so that the page, the download
+  and a locked month still have them.
 - `punchTime` holds the device's wall clock in UTC fields; "now" must be in the
   same encoding (`zonedWallClockNow`).
 - **Corrections** (`attendance_corrections`, 2.29.0) are the only way to change

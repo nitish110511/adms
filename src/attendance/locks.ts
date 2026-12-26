@@ -1,7 +1,7 @@
 import { AttendanceLock, AttendanceLockEvent, Prisma } from "@prisma/client";
 import { prisma } from "../db/client";
 import { zonedWallClockNow } from "../adms/timezone";
-import { AttendanceStatus, countedPunches, DAY, dayOfPunch, isoDate } from "./calculate";
+import { AttendanceStatus, DAY, isoDate, punchDays } from "./calculate";
 import { AttendanceRow, loadAttendance, loadPeople } from "./data";
 import {
   addMonths,
@@ -204,7 +204,7 @@ export async function latePunches(companyId: string, lock: AttendanceLock): Prom
   if (arrived.length === 0) return 0;
 
   // Not those that change nothing: a device that is added again sends all its
-  // punches once more, and a repeated punch doesn't count.
+  // punches once more, and not every punch counts.
   const filter = { companyId, pins: Array.from(new Set(arrived.map((p) => p.devicePin))) };
   const [from, to] = [`${month}-01`, lastDay(month)];
   const [{ rules, people }, locked] = await Promise.all([
@@ -212,14 +212,14 @@ export async function latePunches(companyId: string, lock: AttendanceLock): Prom
     loadLocked(filter, [lock], from, to),
   ]);
   const key = (pin: string, time: number) => `${pin} ${time}`;
-  const included = new Set(locked.flatMap(({ pin, punches }) => punches.map((time) => key(pin, time))));
+  const included = new Set(
+    locked.flatMap(({ pin, punches, between }) => [...punches, ...between].map((time) => key(pin, time)))
+  );
   const late = new Set(arrived.map((p) => key(p.devicePin, p.punchTime.getTime())));
   return people.reduce((sum, { input }) => {
-    const own = countedPunches(input, rules.repeatMinutes).filter((time) => {
-      const id = key(input.pin, time);
-      return late.has(id) && !included.has(id) && monthOf(dayOfPunch(time, input.shiftChanges, rules)) === month;
-    });
-    return sum + own.length;
+    const counted = punchDays(input, rules, from, to).flatMap((day) => day.counted);
+    const ids = counted.map((time) => key(input.pin, time));
+    return sum + ids.filter((id) => late.has(id) && !included.has(id)).length;
   }, 0);
 }
 

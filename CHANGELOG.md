@@ -12,6 +12,19 @@ backward-compatible features, PATCH for backward-compatible fixes.
 > **2.3.0** onward, every change that lands gets its own version bump and
 > its own entry here, in the same commit as the change itself.
 
+## [2.32.0] - 2026-12-26
+
+### Added
+
+- **Counting only the first and last punch.** A face device also punches people who
+  just walk past it. Each of those was taken for an in or an out, so a full day
+  could become a missing punch, a half day or a short day. **Punches that count** in
+  Shifts & rules now offers **Only the first and last of the day**, for each shift.
+  Existing shifts stay as they were.
+- On such a shift, someone is **At work** until the shift is over, because their
+  last punch so far may be a walk-past. The punches in between are shown with the
+  day and are in the Excel download.
+
 ## [2.31.0] - 2026-12-26
 
 ### Added

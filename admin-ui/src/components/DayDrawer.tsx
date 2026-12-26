@@ -15,8 +15,12 @@ const shifted = (date: string, days: number) => new Date(Date.parse(date) + days
 const PUNCH_NOTES: Record<AttendanceDayDetail["punches"][number]["state"], string | null> = {
   COUNTED: null,
   REPEATED: "repeated, so not counted",
+  BETWEEN: "in between, so not counted",
   IGNORED: "ignored",
 };
+// Someone who walks past the device all day has dozens in between. More than
+// this many are shown as one line at first.
+const MAX_BETWEEN = 3;
 
 interface Props {
   companyId: string;
@@ -35,6 +39,7 @@ export default function DayDrawer({ companyId, person, date: first, isManager, o
   const [date, setDate] = useState(first);
   const [day, setDay] = useState<AttendanceDayDetail | null>(null);
   const [value, setValue] = useState(newCorrection);
+  const [unfolded, setUnfolded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -46,6 +51,7 @@ export default function DayDrawer({ companyId, person, date: first, isManager, o
   useEffect(() => {
     let stale = false;
     setValue(newCorrection());
+    setUnfolded(false);
     setError(null);
     load().then(
       (fresh) => !stale && setDay(fresh),
@@ -86,6 +92,8 @@ export default function DayDrawer({ companyId, person, date: first, isManager, o
   const name = day?.name ?? person.name;
   const row = day?.date === date ? day.row : null;
   const info = row && statusInfo(row.status);
+  const between = day?.punches.filter((p) => p.state === "BETWEEN") ?? [];
+  const folded = !unfolded && between.length > MAX_BETWEEN;
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -116,17 +124,30 @@ export default function DayDrawer({ companyId, person, date: first, isManager, o
 
             {day.punches.length > 0 && (
               <ul className="plain-list">
-                {day.punches.map((p) => (
-                  <li key={p.time}>
-                    <span className={p.state === "COUNTED" ? undefined : "struck"}>
-                      {formatClock(p.time, { utc: true })}
-                      {isNextDay(p.time, date) && <span className="cell-note">next day</span>}
-                    </span>
-                    <span className="muted">
-                      {[p.byHand ? "added by hand" : p.device, PUNCH_NOTES[p.state]].filter(Boolean).join(", ")}
-                    </span>
-                  </li>
-                ))}
+                {day.punches.map((p) => {
+                  if (folded && p === between[0]) {
+                    return (
+                      <li key={p.time}>
+                        <button type="button" className="link-btn" onClick={() => setUnfolded(true)}>
+                          {between.length} in between
+                        </button>
+                        <span className="muted">not counted</span>
+                      </li>
+                    );
+                  }
+                  if (folded && p.state === "BETWEEN") return null;
+                  return (
+                    <li key={p.time}>
+                      <span className={p.state === "COUNTED" ? undefined : "struck"}>
+                        {formatClock(p.time, { utc: true })}
+                        {isNextDay(p.time, date) && <span className="cell-note">next day</span>}
+                      </span>
+                      <span className="muted">
+                        {[p.byHand ? "added by hand" : p.device, PUNCH_NOTES[p.state]].filter(Boolean).join(", ")}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             )}
 

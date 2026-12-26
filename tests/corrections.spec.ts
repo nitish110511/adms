@@ -315,6 +315,126 @@ describe("a correction by an admin", () => {
   });
 });
 
+describe("on a shift where only the first and last punch count", () => {
+  const TUESDAY = "2026-11-03";
+  const pins = ["21", "22", "23"];
+  const ignore = (pin: string, clock: string) =>
+    call(admin, "post", "/corrections", {
+      days: [{ pin, date: TUESDAY }],
+      reason: "Only walked past",
+      change: { kind: "IGNORE_PUNCH", time: at(`${TUESDAY} ${clock}`) },
+    });
+  const states = async (pin: string) =>
+    (await detail(admin, pin, TUESDAY)).punches.map((p: { time: number; state: string }) => [
+      new Date(p.time).toISOString().slice(11, 16),
+      p.state,
+    ]);
+
+  beforeAll(async () => {
+    const { id: _id, ...day } = await prisma.shift.findFirstOrThrow({ where: { companyId: companyA.id, name: "Day" } });
+    const passage = await prisma.shift.create({
+      data: { ...day, name: "Passage", isDefault: false, firstLastOnly: true },
+    });
+    const furnace = await prisma.personGroup.findFirstOrThrow({ where: { companyId: companyA.id, name: "Furnace" } });
+    await prisma.person.createMany({ data: pins.map((pin) => ({ companyId: companyA.id, pin, groupId: furnace.id })) });
+    await prisma.shiftAssignment.createMany({
+      data: pins.map((pin) => ({
+        companyId: companyA.id,
+        pin,
+        fromDate: new Date("2026-11-01"),
+        shiftId: passage.id,
+      })),
+    });
+    const on = (...clocks: string[]) => clocks.map((c) => `${TUESDAY} ${c}`);
+    // The device was off when 21 left. 22 came by again in the evening.
+    await punch(gate.id, "21", ...on("08:00", "11:00", "16:50"));
+    await punch(gate.id, "22", ...on("08:00", "12:00", "17:00", "19:30"));
+    await punch(gate.id, "23", ...on("08:00"));
+  });
+
+  afterAll(async () => {
+    const companyId = companyA.id;
+    await prisma.punchRecord.deleteMany({ where: { deviceId: gate.id, devicePin: { in: pins } } });
+    await prisma.person.deleteMany({ where: { companyId, pin: { in: pins } } });
+    await prisma.shift.deleteMany({ where: { companyId, name: "Passage" } });
+  });
+
+  it("takes a missed one as the new first or last, however close to another", async () => {
+    expect(await dayOf(admin, "21", TUESDAY)).toMatchObject({ status: "PRESENT", hours: 8.83, earlyMinutes: null });
+    expect(await states("21")).toEqual([
+      ["08:00", "COUNTED"],
+      ["11:00", "BETWEEN"],
+      ["16:50", "COUNTED"],
+    ]);
+    expect((await add(admin, "21", TUESDAY, "17:00")).status).toBe(201);
+    expect((await add(admin, "21", TUESDAY, "17:02")).status).toBe(201);
+    expect((await add(admin, "21", TUESDAY, "07:58")).status).toBe(201);
+    expect(await dayOf(admin, "21", TUESDAY)).toMatchObject({ hours: 9.07, lastOut: at(`${TUESDAY} 17:02`) });
+    expect((await states("21")).map(([, state]: string[]) => state)).toEqual([
+      "COUNTED",
+      ...Array(4).fill("BETWEEN"),
+      "COUNTED",
+    ]);
+  });
+
+  it("refuses one that wouldn't change anything", async () => {
+    const error = async (res: Promise<request.Response>) => {
+      const { status, body } = await res;
+      expect(status, JSON.stringify(body)).toBe(400);
+      return body.error;
+    };
+    const words = "Only the first and last punch count on this shift, and 13:00 is between them";
+    expect(await error(add(admin, "21", TUESDAY, "13:00"))).toBe(words);
+    expect(await error(add(admin, "23", TUESDAY, "13:00", "17:00"))).toBe(words);
+    expect(await error(add(admin, "21", TUESDAY, "16:50"))).toBe("There is already a punch at 16:50");
+    // With one punch only, a repeat still doesn't make a day.
+    expect(await error(add(admin, "23", TUESDAY, "08:03"))).toMatch(
+      /punch at 08:00, and a second one within 5 minutes/
+    );
+    expect(await error(ignore("21", "11:00"))).toContain("isn't the first or last of the day");
+    expect(await prisma.attendanceCorrection.count({ where: { companyId: companyA.id } })).toBe(0);
+  });
+
+  it("goes back to the punch before when the last one is ignored", async () => {
+    expect(await dayOf(admin, "22", TUESDAY)).toMatchObject({ hours: 11.5, overtimeMinutes: 150 });
+    expect((await ignore("22", "19:30")).status).toBe(201);
+    expect(await dayOf(admin, "22", TUESDAY)).toMatchObject({ hours: 9, overtimeMinutes: null });
+    expect(await states("22")).toEqual([
+      ["08:00", "COUNTED"],
+      ["12:00", "BETWEEN"],
+      ["17:00", "COUNTED"],
+      ["19:30", "IGNORED"],
+    ]);
+  });
+
+  it("adds one for several people, only where it can count", async () => {
+    const out = (date: string, ...who: string[]) =>
+      call(admin, "post", "/corrections", {
+        days: who.map((pin) => ({ pin, date })),
+        reason: "Device was off",
+        change: { kind: "ADD_PUNCH", times: ["17:00"] },
+      });
+    const { body } = await out(TUESDAY, ...pins);
+    expect(body).toMatchObject({ saved: 2, refused: [{ pin: "22" }] });
+    expect((await dayOf(admin, "23", TUESDAY)).hours).toBe(9);
+    // Nobody came on Wednesday.
+    expect((await out("2026-11-04", "21", "23")).body.error).toContain("They have no other punch on this day");
+  });
+
+  it("checks a manager's request against the punches there are when it is approved", async () => {
+    expect((await add(manager, "21", TUESDAY, "17:00")).status).toBe(201);
+    expect((await dayOf(admin, "21", TUESDAY)).hours).toBe(8.83);
+    const [{ id }] = await requests(admin);
+    // The real punch arrives after all.
+    await punch(gate.id, "21", `${TUESDAY} 17:04`);
+    const late = await decide(admin, [id], true);
+    expect(late.body).toMatchObject({ decided: 0, refused: [{ pin: "21" }] });
+    expect(late.body.refused[0].problem).toContain("17:00 is between them");
+    expect((await dayOf(admin, "21", TUESDAY)).hours).toBe(9.07);
+    expect((await decide(admin, [id], false, "Your punch arrived")).body.decided).toBe(1);
+  });
+});
+
 describe("a manager's request", () => {
   it("changes nothing until an admin approves it", async () => {
     expect((await add(manager, "1", "2026-11-03", "17:00")).body).toEqual({ saved: 1, refused: [] });

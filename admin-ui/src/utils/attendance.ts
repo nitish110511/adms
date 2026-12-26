@@ -13,7 +13,7 @@ export const ATTENDANCE_STATUSES: { id: AttendanceStatus; label: string; badge: 
     id: "MISSING_PUNCH",
     label: "Missing punch",
     badge: "badge-pending",
-    hint: "An odd number of punches: one was missed",
+    hint: "One punch was missed, so the hours aren't known",
   },
   { id: "ABSENT", label: "Absent", badge: "badge-failed", hint: "No punches on a working day" },
   { id: "WEEKLY_OFF", label: "Weekly off", badge: "badge-not_applicable", hint: "No punches on the weekly day off" },

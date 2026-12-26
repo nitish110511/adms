@@ -39,8 +39,9 @@ export async function lockedBecause(companyId: string, date: string): Promise<st
   return `${monthText(month)} is locked. Choose a date from ${dateText(`${nextMonth(month)}-01`)} on, or unlock it first.`;
 }
 
-// How a day is stored: who it belongs to is on the row around it.
-export type LockedDay = Omit<AttendanceDay, "pin" | "name">;
+// How a day is stored: who it belongs to is on the row around it. Months locked
+// before 2.32.0 have no `between`: there was no shift yet that leaves those out.
+export type LockedDay = Omit<AttendanceDay, "pin" | "name" | "between"> & { between?: number[] };
 
 export interface LockedRow extends AttendanceDay {
   groupId: string | null;
@@ -65,6 +66,6 @@ export async function loadLocked(
     .flatMap(({ pin, name, groupId, groupName: group, level, days }) =>
       (days as unknown as LockedDay[])
         .filter((d) => d.date >= from && d.date <= to)
-        .map((d) => ({ ...d, pin, name, groupId, group, level }))
+        .map((d) => ({ ...d, between: d.between ?? [], pin, name, groupId, group, level }))
     );
 }

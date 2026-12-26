@@ -1,5 +1,5 @@
 import { prisma } from "../db/client";
-import { AttendanceDay, attendanceDays, countedPunches, DAY, dayWindow, MINUTE, Shift, shiftOn } from "./calculate";
+import { AttendanceDay, attendanceDays, Correction, DAY, MINUTE, PunchDay, punchDays, Shift } from "./calculate";
 import { loadPeople } from "./data";
 import { loadLocked, locksBetween, monthOf, monthOfLock } from "./locked";
 
@@ -32,8 +32,9 @@ export interface DayPunch {
   byHand: boolean;
   // Null for one added by hand, or when the punch record was deleted since.
   device: string | null;
-  // Repeated: too soon after the punch before it to count.
-  state: "COUNTED" | "REPEATED" | "IGNORED";
+  // Repeated: too soon after the punch before it to count. Between: not the first
+  // or the last, on a shift where only those count.
+  state: "COUNTED" | "REPEATED" | "BETWEEN" | "IGNORED";
 }
 
 export interface DayRef {
@@ -83,25 +84,26 @@ export async function loadDays(
     for (const { devicePin, punchTime, device } of sent) {
       if (devicePin === pin) deviceAt.set(punchTime.getTime(), device.label ?? device.serialNumber);
     }
-    const punches = person ? punchesNow(person, rules.repeatMinutes, deviceAt) : [];
 
     for (const { date } of days.filter((d) => d.pin === pin)) {
       const lockedRow = lockedRowOf.get(dayKey({ pin, date }));
       const locked = lockedMonths.has(monthOf(date));
       if (!person && !lockedRow) continue;
-      const window = dayWindow(date, person?.shiftChanges ?? [], rules);
-      const inDay = (p: DayPunch) => p.time >= window.start && p.time < window.end;
+      const input = person ?? { punches: [], corrections: [], shiftChanges: [] };
+      const [day] = punchDays(input, rules, date, date);
       const row = locked ? (lockedRow ?? null) : (attendanceDays(person!, rules, date, date)[0] ?? null);
+      const then = lockedRow ? punchesThen(lockedRow, deviceAt) : [];
       details.set(dayKey({ pin, date }), {
         pin,
         name: lockedRow ? lockedRow.name : person!.name,
         date,
         locked,
-        shift: person ? shiftOn(date, person.shiftChanges, rules.defaultShift) : null,
-        ...window,
+        shift: person ? day.shift : null,
+        start: day.start,
+        end: day.end,
         now: person?.now ?? Date.now(),
         repeatMinutes: rules.repeatMinutes,
-        punches: locked ? (lockedRow ? punchesThen(lockedRow, deviceAt) : []) : punches.filter(inDay),
+        punches: locked ? then : punchesNow(day, input.corrections, deviceAt),
         resultSet: row?.corrections.some((c) => c.kind === "SET_RESULT") ?? false,
         row,
       });
@@ -112,37 +114,33 @@ export async function loadDays(
 
 const byTime = (a: DayPunch, b: DayPunch) => a.time - b.time;
 
-// All punches of a person, with what became of each.
-function punchesNow(
-  person: Parameters<typeof countedPunches>[0],
-  repeatMinutes: number,
-  deviceAt: Map<number, string>
-): DayPunch[] {
-  const counted = new Set(countedPunches(person, repeatMinutes));
-  const timesOf = (kind: "ADD_PUNCH" | "IGNORE_PUNCH") =>
-    person.corrections.flatMap((c) => (c.kind === kind ? [c.time] : []));
+// All punches of a day, with what became of each.
+function punchesNow(day: PunchDay, corrections: Correction[], deviceAt: Map<number, string>): DayPunch[] {
+  const timesOf = (kind: "ADD_PUNCH" | "IGNORE_PUNCH") => corrections.flatMap((c) => (c.kind === kind ? [c.time] : []));
   const ignored = new Set(timesOf("IGNORE_PUNCH"));
+  const [counted, between] = [new Set(day.counted), new Set(day.between)];
+  const stateOf = (time: number) => (counted.has(time) ? "COUNTED" : between.has(time) ? "BETWEEN" : "REPEATED");
   const punches = Array.from(deviceAt, ([time, device]): DayPunch => ({
     time,
     byHand: false,
     device,
-    state: ignored.has(time) ? "IGNORED" : counted.has(time) ? "COUNTED" : "REPEATED",
+    state: ignored.has(time) ? "IGNORED" : stateOf(time),
   }));
   for (const time of timesOf("ADD_PUNCH")) {
-    if (deviceAt.has(time)) continue;
-    punches.push({ time, byHand: true, device: null, state: counted.has(time) ? "COUNTED" : "REPEATED" });
+    if (!deviceAt.has(time)) punches.push({ time, byHand: true, device: null, state: stateOf(time) });
   }
-  return punches.sort(byTime);
+  return punches.filter((p) => p.time >= day.start && p.time < day.end).sort(byTime);
 }
 
 // The punches of a locked day, as they counted then.
 function punchesThen(row: AttendanceDay, deviceAt: Map<number, string>): DayPunch[] {
   const made = new Map(row.corrections.flatMap((c) => (c.kind === "SET_RESULT" ? [] : [[c.time, c.kind] as const])));
   const ignored = Array.from(made).flatMap(([time, kind]) => (kind === "IGNORE_PUNCH" ? [time] : []));
-  return [...row.punches, ...ignored]
+  const between = new Set(row.between);
+  return [...row.punches, ...row.between, ...ignored]
     .map((time): DayPunch => {
       const byHand = made.get(time) === "ADD_PUNCH";
-      const state = made.get(time) === "IGNORE_PUNCH" ? "IGNORED" : "COUNTED";
+      const state = made.get(time) === "IGNORE_PUNCH" ? "IGNORED" : between.has(time) ? "BETWEEN" : "COUNTED";
       return { time, byHand, device: byHand ? null : (deviceAt.get(time) ?? null), state };
     })
     .sort(byTime);

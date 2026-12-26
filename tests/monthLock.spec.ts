@@ -279,6 +279,57 @@ describe("a locked month", () => {
     expect((await list(admin)).days).toEqual(before);
   });
 
+  it("keeps the punches in between that didn't count, and isn't bothered by more of them", async () => {
+    const clock = (time: string) => Date.parse(`2026-11-05T${time}:00Z`);
+    await saveRules({ shifts: [{ ...SHIFT, firstLastOnly: true }] });
+    await punch("1", "2026-11-05", undefined, ["08:00", "11:00", "14:00", "17:00"]);
+    await lock(admin);
+    const day = async () => (await list(admin, "from=2026-11-05&to=2026-11-05&pin=1")).days[0];
+    const then = { hours: 9, punches: [clock("08:00"), clock("17:00")], between: [clock("11:00"), clock("14:00")] };
+    expect(await day()).toMatchObject(then);
+    // Whatever becomes of the shift.
+    await saveRules({ shifts: [{ ...SHIFT, firstLastOnly: false }] });
+    expect(await day()).toMatchObject(then);
+    const states = async () => {
+      const res = await call(admin, "get", "/attendance/corrections/day?pin=1&date=2026-11-05");
+      return res.body.day.punches.map((p: { state: string; device: string }) => [p.state, p.device !== null]);
+    };
+    expect(await states()).toEqual([
+      ["COUNTED", true],
+      ["BETWEEN", true],
+      ["BETWEEN", true],
+      ["COUNTED", true],
+    ]);
+
+    // Another device sends the same ones later, while every punch counts again.
+    const { id: _id, ...other } = await prisma.device.findUniqueOrThrow({ where: { id: device.id } });
+    const second = await prisma.device.create({ data: { ...other, serialNumber: `${other.serialNumber}-2` } });
+    const sent = await prisma.punchRecord.findMany({ where: { deviceId: device.id } });
+    await prisma.punchRecord.createMany({
+      data: sent.map(({ devicePin, punchTime, status, verifyMode, rawLine }) => ({
+        ...{ devicePin, punchTime, status, verifyMode, rawLine },
+        deviceId: second.id,
+        receivedAt: new Date(),
+      })),
+    });
+    expect((await list(admin)).locks[0].latePunches).toBe(0);
+
+    // One that would only be in between isn't news either.
+    await saveRules({ shifts: [{ ...SHIFT, firstLastOnly: true }] });
+    await punch("1", "2026-11-05", new Date(), ["12:00"]);
+    expect((await list(admin)).locks[0].latePunches).toBe(0);
+    await punch("1", "2026-11-05", new Date(), ["17:30"]);
+    expect((await list(admin)).locks[0].latePunches).toBe(1);
+
+    // A month locked by an older version knows nothing of punches in between.
+    const where = { companyId_month_pin: { companyId: company.id, month: new Date("2026-11-01"), pin: "1" } };
+    const stored = await prisma.lockedAttendance.findUniqueOrThrow({ where });
+    const days = (stored.days as { between?: number[] }[]).map(({ between: _between, ...d }) => d);
+    await prisma.lockedAttendance.update({ where, data: { days } });
+    expect(await day()).toMatchObject({ ...then, between: [] });
+    expect(await states()).toHaveLength(2);
+  });
+
   it("tells about punches that arrived after it was locked", async () => {
     // On nights from the 16th: a punch on the morning of 1 December is still
     // November's, and one that evening isn't.

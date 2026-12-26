@@ -31,6 +31,9 @@ export interface Shift {
   graceMinutes: number;
   // 0 = Sunday ... 6 = Saturday.
   weeklyOff: number[];
+  // Only the first and the last punch of a day count. For a device that people
+  // walk past during work, which punches them each time.
+  firstLastOnly: boolean;
 }
 
 export interface CompanyRules {
@@ -102,7 +105,10 @@ export interface AttendanceDay {
   pin: string;
   name: string | null;
   shift: string;
+  // Those that count.
   punches: number[];
+  // On a shift where only the first and last punch count, those between them.
+  between: number[];
   firstIn: number | null;
   // Null while a punch is missing, since the last punch may not be an "out".
   lastOut: number | null;
@@ -137,7 +143,9 @@ export function breakOffsets(
 }
 
 // The shift's length without its break.
-export function plannedMinutes(shift: Shift): number {
+export function plannedMinutes(
+  shift: Pick<Shift, "startMinute" | "endMinute" | "breakStartMinute" | "breakEndMinute">
+): number {
   const pause = breakOffsets(shift);
   return endOffset(shift) - shift.startMinute - (pause ? pause.end - pause.start : 0);
 }
@@ -171,54 +179,87 @@ export function dayWindow(date: string, changes: ShiftChange[], rules: CompanyRu
   return { start: dayStart(day, changes, rules), end: dayStart(day + DAY, changes, rules) };
 }
 
-// The day a punch belongs to. Usually its own date; the morning end of a night
-// shift belongs to the day before.
-export function dayOfPunch(time: number, changes: ShiftChange[], rules: CompanyRules): string {
-  let day = Date.parse(isoDate(time)) + DAY;
-  while (dayStart(day, changes, rules) > time) day -= DAY;
-  return isoDate(day);
+// One day of a person: the shift they were on, the times that belong to it, and
+// their punches.
+export interface PunchDay {
+  date: string;
+  // Null while they aren't tracked.
+  shift: Shift | null;
+  start: number;
+  end: number;
+  // Without the repeats.
+  counted: number[];
+  // On a shift where only the first and last punch count, those between them.
+  between: number[];
 }
 
-// The punches that count: what the devices sent, with the corrections applied
-// and repeats left out.
-export function countedPunches(person: Pick<Person, "punches" | "corrections">, repeatMinutes: number): number[] {
+// The days from `from` to `to` (both YYYY-MM-DD, inclusive), with the punches
+// that count: what the devices sent, with the corrections applied.
+export function punchDays(
+  { punches, corrections, shiftChanges }: Pick<Person, "punches" | "corrections" | "shiftChanges">,
+  rules: CompanyRules,
+  from: string,
+  to: string
+): PunchDay[] {
   const timesOf = (kind: Correction["kind"]) =>
-    person.corrections.flatMap((c) => (c.kind === kind && c.kind !== "SET_RESULT" ? [c.time] : []));
+    corrections.flatMap((c) => (c.kind === kind && c.kind !== "SET_RESULT" ? [c.time] : []));
   const ignored = new Set(timesOf("IGNORE_PUNCH"));
-  const all = person.punches
+  const all = punches
     .filter((t) => !ignored.has(t))
     .concat(timesOf("ADD_PUNCH"))
     .sort((a, b) => a - b);
-  return all.filter((t, i) => i === 0 || t - all[i - 1] > repeatMinutes * MINUTE);
+  const repeat = rules.repeatMinutes * MINUTE;
+
+  const days: PunchDay[] = [];
+  let next = 0;
+  for (let day = Date.parse(from); day <= Date.parse(to); day += DAY) {
+    const date = isoDate(day);
+    const { start, end } = dayWindow(date, shiftChanges, rules);
+    while (next < all.length && all[next] < start) next++;
+    // All of the day's punches, and the same without the repeats.
+    const own: number[] = [];
+    const apart: number[] = [];
+    for (; next < all.length && all[next] < end; next++) {
+      own.push(all[next]);
+      if (next === 0 || all[next] - all[next - 1] > repeat) apart.push(all[next]);
+    }
+    const shift = shiftOn(date, shiftChanges, rules.defaultShift);
+    days.push({
+      date,
+      shift,
+      start,
+      end,
+      ...(shift?.firstLastOnly ? firstAndLast(own, apart, repeat) : { counted: apart, between: [] }),
+    });
+  }
+  return days;
+}
+
+// The very last punch counts, even soon after another one: someone who works in
+// view of the device is punched every few minutes until they leave.
+function firstAndLast(own: number[], apart: number[], repeat: number): Pick<PunchDay, "counted" | "between"> {
+  const first = apart[0];
+  const last = own[own.length - 1];
+  if (first === undefined || last - first <= repeat) return { counted: apart.slice(0, 1), between: [] };
+  return { counted: [first, last], between: Array.from(new Set(own.filter((t) => t > first && t < last))) };
 }
 
 // One row per day the person was expected or came in, from `from` to `to`
 // (both YYYY-MM-DD, inclusive). Skips days before their first punch, days
 // that haven't started yet, and days they aren't tracked.
 export function attendanceDays(person: Person, rules: CompanyRules, from: string, to: string): AttendanceDay[] {
-  const { shiftChanges, corrections, firstPunch, firstCorrected } = person;
-  const punches = countedPunches(person, rules.repeatMinutes);
-
-  const days: AttendanceDay[] = [];
-  let next = 0;
-  for (let day = Date.parse(from); day <= Date.parse(to); day += DAY) {
-    const date = isoDate(day);
-    const { start, end } = dayWindow(date, shiftChanges, rules);
-    while (next < punches.length && punches[next] < start) next++;
-    const own: number[] = [];
-    while (next < punches.length && punches[next] < end) own.push(punches[next++]);
-
-    const shift = shiftOn(date, shiftChanges, rules.defaultShift);
+  const { corrections, firstPunch, firstCorrected, now } = person;
+  return punchDays(person, rules, from, to).flatMap((day) => {
+    const { date, shift, start, end } = day;
     const known = (firstPunch !== null && end > firstPunch) || (firstCorrected !== null && date >= firstCorrected);
-    if (!shift || start > person.now || !known) continue;
+    if (!shift || start > now || !known) return [];
     // After a change of shift, a punch can count for another day than the one it
     // was entered on.
     const made = corrections.filter((c) =>
       c.kind === "SET_RESULT" ? c.date === date : c.time >= start && c.time < end
     );
-    days.push(withResult(toDay(person, rules, shift, day, own, person.now < end), made));
-  }
-  return days;
+    return [withResult(toDay(person, rules, shift, day), made)];
+  });
 }
 
 // A result set by hand replaces what the punches come to. The punches stay
@@ -242,11 +283,10 @@ function toDay(
   person: Person,
   rules: CompanyRules,
   shift: Shift,
-  day: number,
-  punches: number[],
-  inProgress: boolean
+  { date, end, counted: punches, between }: PunchDay
 ): AttendanceDay {
-  const date = isoDate(day);
+  const day = Date.parse(date);
+  const inProgress = person.now < end;
   const startsAt = day + shift.startMinute * MINUTE;
   const endsAt = day + endOffset(shift) * MINUTE;
   const grace = shift.graceMinutes * MINUTE;
@@ -270,18 +310,22 @@ function toDay(
     }
   }
   const hours = worked / HOUR;
+  const duringShift = inProgress && person.now < endsAt;
 
   let status: AttendanceStatus;
   if (punches.length === 0) status = dayOff ?? (inProgress ? "NOT_IN" : "ABSENT");
   else if (!paired) status = inProgress ? "AT_WORK" : "MISSING_PUNCH";
-  else if (inProgress && person.now < endsAt && hours < shift.fullDayHours) status = "OUT_NOW";
+  // Their last punch so far can turn out to be one in between.
+  else if (duringShift && shift.firstLastOnly) status = "AT_WORK";
+  else if (duringShift && hours < shift.fullDayHours) status = "OUT_NOW";
   else if (hours >= shift.fullDayHours) status = "PRESENT";
   else if (hours >= shift.halfDayHours) status = "HALF_DAY";
   else status = "SHORT_DAY";
 
   const over = (ms: number) => (ms > grace ? Math.round(ms / MINUTE) : null);
   const last = punches[punches.length - 1];
-  const finished = paired && status !== "OUT_NOW";
+  const isOut = paired && status !== "AT_WORK";
+  const finished = isOut && status !== "OUT_NOW";
 
   return {
     date,
@@ -289,9 +333,10 @@ function toDay(
     name: person.name,
     shift: shift.name,
     punches,
+    between,
     firstIn: punches[0] ?? null,
-    lastOut: paired ? last : null,
-    hours: paired ? roundHours(worked) : null,
+    lastOut: isOut ? last : null,
+    hours: isOut ? roundHours(worked) : null,
     // Late, early and overtime are measured against the shift, which doesn't
     // apply on a day off.
     lateMinutes: !dayOff && punches.length > 0 && status !== "MISSING_PUNCH" ? over(punches[0] - startsAt) : null,

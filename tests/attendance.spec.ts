@@ -24,6 +24,7 @@ const day: Shift = {
   halfDayHours: 4,
   graceMinutes: 10,
   weeklyOff: [0],
+  firstLastOnly: false,
 };
 const night: Shift = {
   ...day,
@@ -349,6 +350,154 @@ describe("corrections", () => {
       hours: 17,
       overtimeHours: 0.5,
       correctedDays: 2,
+    });
+  });
+});
+
+describe("a shift where only the first and last punch count", () => {
+  const ends: CompanyRules = { ...rules, defaultShift: { ...day, firstLastOnly: true } };
+  const on = (clock: string, date = "2026-12-14") => `${date} ${clock}`;
+  const every = (minutes: number, from: string, to: string) => {
+    const clocks: string[] = [];
+    for (let t = at(on(from)); t <= at(on(to)); t += minutes * 60_000)
+      clocks.push(new Date(t).toISOString().slice(11, 16));
+    return clocks;
+  };
+  const passing = (clocks: string[], options: Parameters<typeof days>[1] = {}) =>
+    one(
+      ["07:00", ...clocks, "17:30"].map((c) => on(c)),
+      { rules: ends, ...options }
+    );
+
+  it("takes no notice of someone walking past the device", () => {
+    for (const clocks of [[], ["11:00"], ["10:00", "12:00"], ["08:00", "16:00"], every(20, "07:20", "17:20")]) {
+      expect(passing(clocks)).toMatchObject({
+        status: "PRESENT",
+        hours: 8.5,
+        firstIn: at(on("07:00")),
+        lastOut: at(on("17:30")),
+        punches: [at(on("07:00")), at(on("17:30"))],
+        between: clocks.map((c) => at(on(c))),
+        lateMinutes: null,
+        earlyMinutes: null,
+        overtimeMinutes: null,
+      });
+    }
+    // On any other shift, the same day goes wrong.
+    expect(passing(["11:00"], { rules }).status).toBe("MISSING_PUNCH");
+    expect(passing(["08:00", "16:00"], { rules })).toMatchObject({ status: "SHORT_DAY", hours: 2.5, between: [] });
+  });
+
+  it("ends with the very last punch, however soon it follows another", () => {
+    expect(passing(["17:27"]).lastOut).toBe(at(on("17:30")));
+    // Someone who works in view of the device, and a limit longer than their way round.
+    expect(passing(every(3, "07:03", "17:27"))).toMatchObject({ status: "PRESENT", hours: 8.5 });
+    expect(passing(every(20, "07:20", "17:20"), { rules: { ...ends, repeatMinutes: 30 } }).hours).toBe(8.5);
+  });
+
+  it("still misses a punch when there is only one, or one and its repeat", () => {
+    for (const clocks of [["07:00"], ["07:00", "07:04"]]) {
+      const d = one(
+        clocks.map((c) => on(c)),
+        { rules: ends }
+      );
+      expect(d).toMatchObject({ status: "MISSING_PUNCH", hours: null, lastOut: null, between: [] });
+      expect(d.punches).toEqual([at(on("07:00"))]);
+    }
+    expect(one([on("07:00"), on("07:06")], { rules: ends })).toMatchObject({ status: "SHORT_DAY", hours: 0.1 });
+  });
+
+  it("shows someone at work until the shift is over, since the last punch may be one in between", () => {
+    const today = (now: string, clocks: string[]) =>
+      one(
+        clocks.map((c) => on(c)),
+        { rules: ends, now: at(on(now)) }
+      );
+    expect(today("12:00", ["07:30", "11:00"])).toMatchObject({
+      status: "AT_WORK",
+      lateMinutes: 30,
+      earlyMinutes: null,
+      overtimeMinutes: null,
+      hours: null,
+      lastOut: null,
+    });
+    expect(today("17:29", ["05:00", "17:20"])).toMatchObject({ status: "AT_WORK", hours: null });
+    expect(today("17:30", ["07:00", "11:00"])).toMatchObject({ status: "HALF_DAY", hours: 4, earlyMinutes: 390 });
+    expect(today("17:45", ["07:00", "11:00", "17:40"])).toMatchObject({ status: "PRESENT", hours: 8.67 });
+    expect(totalsFor([today("12:00", ["07:30", "11:00"])])).toMatchObject({ present: 0, halfDay: 0, hours: 0 });
+  });
+
+  it("is up to each shift, from the day someone changes to it", () => {
+    const passes = (date: string) => ["07:00", "10:00", "12:00", "17:30"].map((c) => on(c, date));
+    const rows = days([...passes("2026-12-14"), ...passes("2026-12-15"), ...passes("2026-12-16")], {
+      to: "2026-12-16",
+      shiftChanges: [
+        { from: "2026-12-15", shift: ends.defaultShift },
+        { from: "2026-12-16", shift: day },
+      ],
+    });
+    expect(rows.map((d) => [d.hours, d.punches.length, d.between.length])).toEqual([
+      [6.5, 4, 0],
+      [8.5, 2, 2],
+      [6.5, 4, 0],
+    ]);
+  });
+
+  it("goes by the person's own day, on a night shift too", () => {
+    const nights = { ...rules, defaultShift: { ...night, firstLastOnly: true } };
+    const rows = days(
+      ["2026-12-14 19:00", "2026-12-14 23:10", "2026-12-15 02:00", "2026-12-15 07:00", "2026-12-15 19:05"],
+      { rules: nights, to: "2026-12-15", now: at("2026-12-16 01:00") }
+    );
+    expect(rows.map((d) => [d.status, d.hours, d.between.length])).toEqual([
+      ["PRESENT", 12, 2],
+      ["AT_WORK", null, 0],
+    ]);
+  });
+
+  it("doesn't start a day with the repeat of a punch from the night before", () => {
+    const late = ["2026-12-14 07:00", "2026-12-15 03:58", "2026-12-15 04:01"];
+    const rows = days([...late, "2026-12-15 07:00", "2026-12-15 17:30"], { rules: ends, to: "2026-12-15" });
+    expect(rows.map((d) => [d.firstIn, d.lastOut])).toEqual([
+      [at("2026-12-14 07:00"), at("2026-12-15 03:58")],
+      [at("2026-12-15 07:00"), at("2026-12-15 17:30")],
+    ]);
+    expect(days(late, { rules: ends, from: "2026-12-15", to: "2026-12-15" })[0].status).toBe("ABSENT");
+  });
+
+  it("counts a punch once that two devices saw at the same moment", () => {
+    const twice = ["07:00", "11:00", "17:30"].flatMap((c) => [on(c), on(c)]);
+    expect(one(twice, { rules: { ...ends, repeatMinutes: 0 } })).toMatchObject({
+      hours: 8.5,
+      between: [at(on("11:00"))],
+    });
+    expect(one([on("07:00"), on("07:00")], { rules: { ...ends, repeatMinutes: 0 } }).status).toBe("MISSING_PUNCH");
+  });
+
+  it("takes the next one when the first or last is ignored, or a later one is added", () => {
+    const change = (kind: "ADD_PUNCH" | "IGNORE_PUNCH", clock: string): Correction => ({
+      id: clock,
+      reason: "Walked past later",
+      by: "hr@example.test",
+      approvedBy: null,
+      kind,
+      date: "2026-12-14",
+      time: at(on(clock)),
+    });
+    const evening = ["07:00", "12:00", "17:30", "20:00"].map((c) => on(c));
+    expect(one(evening, { rules: ends })).toMatchObject({ hours: 11, overtimeMinutes: 150 });
+    expect(one(evening, { rules: ends, corrections: [change("IGNORE_PUNCH", "20:00")] })).toMatchObject({
+      hours: 8.5,
+      overtimeMinutes: null,
+      between: [at(on("12:00"))],
+    });
+    // The device was off when they left.
+    const early = [on("07:00"), on("15:00")];
+    expect(one(early, { rules: ends })).toMatchObject({ status: "HALF_DAY", hours: 6, earlyMinutes: 150 });
+    expect(one(early, { rules: ends, corrections: [change("ADD_PUNCH", "17:30")] })).toMatchObject({
+      status: "PRESENT",
+      hours: 8.5,
+      between: [at(on("15:00"))],
     });
   });
 });

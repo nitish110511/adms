@@ -40,6 +40,7 @@ const NEW_SHIFT: AttendanceShift = {
   halfDayHours: 6,
   graceMinutes: 10,
   weeklyOff: [0],
+  firstLastOnly: false,
   isDefault: false,
 };
 
@@ -53,6 +54,13 @@ export default function AttendanceSettingsDrawer({ settings, companyName, onClos
 
   const change = (key: number, part: Partial<ShiftForm>) =>
     setShifts((all) => all.map((s) => (s.key === key ? { ...s, ...part } : s)));
+
+  // People on a new shift most likely walk past the same device.
+  const addShift = () =>
+    setShifts((all) => [
+      ...all,
+      toForm({ ...NEW_SHIFT, firstLastOnly: all.some((s) => s.isDefault && s.firstLastOnly) }),
+    ]);
 
   function removeShift(shift: ShiftForm) {
     const inUse = shift.id !== null;
@@ -233,10 +241,27 @@ export default function AttendanceSettingsDrawer({ settings, companyName, onClos
                     ))}
                   </div>
                 </div>
+                <div className="field">
+                  <label htmlFor={id("punches")}>Punches that count</label>
+                  <select
+                    id={id("punches")}
+                    value={s.firstLastOnly ? "ends" : "all"}
+                    onChange={(e) => change(s.key, { firstLastOnly: e.target.value === "ends" })}
+                  >
+                    <option value="all">Every in and out</option>
+                    <option value="ends">Only the first and last of the day</option>
+                  </select>
+                  {s.firstLastOnly && (
+                    <p className="muted">
+                      Passing the device during work then changes nothing. Leaving and coming back doesn't show either,
+                      and passing it after work counts as leaving later.
+                    </p>
+                  )}
+                </div>
               </div>
             );
           })}
-          <button type="button" className="btn btn-sm" onClick={() => setShifts((all) => [...all, toForm(NEW_SHIFT)])}>
+          <button type="button" className="btn btn-sm" onClick={addShift}>
             <Plus size={14} aria-hidden /> Add shift
           </button>
 

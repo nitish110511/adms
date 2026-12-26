@@ -230,7 +230,14 @@ const dayColumns = (companyName: string): CsvColumns<AttendanceRow> => [
   ["Early (min)", (d) => d.earlyMinutes],
   ["Overtime (min)", (d) => d.overtimeMinutes],
   ["Day off", (d) => d.holidayName ?? (d.dayOff === "WEEKLY_OFF" ? "Weekly off" : null)],
-  ["All punches", (d) => d.punches.map(clock).join(" ")],
+  [
+    "All punches",
+    (d) =>
+      [...d.punches, ...d.between]
+        .sort((a, b) => a - b)
+        .map(clock)
+        .join(" "),
+  ],
   // Oldest first, like the history in the panel.
   ["Corrected", (d) => [...d.corrections].reverse().map(correctionText).join("; ")],
 ];
@@ -295,6 +302,7 @@ const publicShift = (s: Shift, isDefault: boolean) => ({
   halfDayHours: s.halfDayHours,
   graceMinutes: s.graceMinutes,
   weeklyOff: s.weeklyOff,
+  firstLastOnly: s.firstLastOnly,
   isDefault,
 });
 
@@ -327,6 +335,8 @@ const shiftSchema = z
     halfDayHours: z.number().min(0.25).max(24),
     graceMinutes: z.number().int().min(0).max(240),
     weeklyOff: z.array(z.number().int().min(0).max(6)).max(7),
+    // Stays as it is when left out, as by a page that was open during an update.
+    firstLastOnly: z.boolean().optional(),
     isDefault: z.boolean(),
   })
   .transform((s) => ({
@@ -340,6 +350,7 @@ const shiftSchema = z
     halfDayHours: s.halfDayHours,
     graceMinutes: s.graceMinutes,
     weeklyOff: Array.from(new Set(s.weeklyOff)).sort(),
+    firstLastOnly: s.firstLastOnly,
     isDefault: s.isDefault,
   }));
 

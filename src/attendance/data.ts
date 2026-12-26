@@ -27,6 +27,7 @@ export const STARTING_SHIFT: Shift = {
   halfDayHours: 4,
   graceMinutes: 10,
   weeklyOff: [0],
+  firstLastOnly: false,
 };
 export const STARTING_REPEAT_MINUTES = 5;
 

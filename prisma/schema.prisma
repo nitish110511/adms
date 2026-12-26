@@ -338,6 +338,9 @@ model Shift {
   graceMinutes     Int
   // 0 = Sunday ... 6 = Saturday.
   weeklyOff        Int[]
+  // Only the first and the last punch of a day count, for a device that people
+  // walk past during work.
+  firstLastOnly    Boolean  @default(false)
   // The shift of everyone without a ShiftAssignment. Exactly one per company.
   isDefault        Boolean
   createdAt        DateTime @default(now())

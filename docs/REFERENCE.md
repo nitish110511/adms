@@ -534,6 +534,14 @@ calculation is `src/attendance/calculate.ts`.
   which is which. A punch within a few minutes of the one before it (5 unless
   changed) is ignored. An odd number of punches means one was missed: the day
   shows **Missing punch** and no hours, rather than a guess.
+- **Only the first and last.** A face device punches everyone who walks past it.
+  For that, a shift can count just the first and last punch of the day (**Punches
+  that count** in Shifts & rules). Those in between are shown, but change nothing.
+  Someone is **At work** until the shift is over, because their last punch so far
+  may be a walk-past. What this can't tell: that someone left and came back, that
+  they forgot to punch out (their last walk-past counts instead), and that a punch
+  after work was only a walk-past, which then counts as overtime. Correct such a
+  day by hand.
 - **Hours** are the time between each in and out, minus the part that falls in
   the shift's unpaid break. They decide between present, half day and short day.
 - **Late, early and overtime** count once they pass the shift's grace minutes,
@@ -555,7 +563,8 @@ everything that was ever changed on it. Three things can be done, always with a
 reason:
 
 - **Add a punch** that was missed, by its time. On a night shift, a morning time
-  is the next day's.
+  is the next day's. On a shift that counts only the first and last punch, it has
+  to be the new first or last.
 - **Ignore a punch** made by mistake.
 - **Set the result** of the whole day: present, half day, absent or weekly off,
   with the hours and overtime that count. This replaces what the punches come to,
