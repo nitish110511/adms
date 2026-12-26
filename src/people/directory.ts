@@ -24,6 +24,8 @@ export interface DirectoryPerson {
   deviceIds: Set<string>;
 }
 
+export const LEVEL_LABELS: Record<PersonLevel, string> = { WORKER: "Worker", MANAGER: "Manager" };
+
 export interface DirectoryDevice {
   id: string;
   label: string;
@@ -42,6 +44,17 @@ export interface DirectoryFilter {
 // PINs are usually numbers: 9 before 10, not after it.
 export const comparePins = (a: { pin: string }, b: { pin: string }) =>
   a.pin.length - b.pin.length || (a.pin < b.pin ? -1 : a.pin > b.pin ? 1 : 0);
+
+// What every ZKTeco terminal can store. No leading zero: some drop it, and
+// "07" would come back as someone else.
+export const isUsablePin = (pin: string) => /^[1-9]\d{0,8}$/.test(pin);
+
+// The number after the highest of these PINs, or null if there is none left.
+export function nextPin(pins: Iterable<string>): string | null {
+  let highest = 0;
+  for (const pin of pins) if (isUsablePin(pin)) highest = Math.max(highest, Number(pin));
+  return highest < 999_999_999 ? String(highest + 1) : null;
+}
 
 // The people are by PIN.
 export async function loadDirectory({

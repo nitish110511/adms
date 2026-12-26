@@ -422,6 +422,7 @@ label { display: block; font-size: 12px; color: var(--text-muted); margin-bottom
   padding: 24px;
   box-shadow: var(--shadow-lg);
 }
+.modal-drawer.wide { width: 720px; }
 .modal-drawer h3 { margin-top: 0; }
 
 @media (max-width: 600px) {
@@ -565,6 +566,16 @@ td.num, th.num { font-variant-numeric: tabular-nums; }
 .badge-list { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .plain-list { list-style: none; margin: 0 0 16px; padding: 0; }
 .plain-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+
+/* Importing people */
+.import-columns > .field { min-width: 118px; }
+.import-from { max-width: 220px; }
+.import-rows { max-height: 46vh; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-md); margin: 0; padding: 0; }
+.import-rows th { position: sticky; top: 0; background: var(--surface); }
+.import-rows td { vertical-align: top; }
+.import-rows td:nth-child(3), .import-rows td:last-child { white-space: normal; }
+.import-rows td:last-child { min-width: 170px; }
+.import-rows tr:last-child td { border-bottom: 0; }
 
 /* Corrections */
 .struck { text-decoration: line-through; color: var(--text-faint); }

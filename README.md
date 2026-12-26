@@ -52,7 +52,8 @@ walks through the whole process below.
    in your site and API keys. Use **Send test webhook** to check it works.
 5. **Set up attendance** (optional). In **Attendance → Shifts & rules**, enter
    your shift times, weekly off and holidays. On the **People** page, give
-   everyone a name and a group, or add new people and send them to the device.
+   everyone a name and a group, add new people and send them to the device, or
+   import the whole list from Excel.
    Managers can get their own sign-in under **Admin Users**. Missed punches are
    corrected by hand on the Attendance page; managers can request it. Once wages
    are paid, **Lock months** keeps the month's figures as they are.

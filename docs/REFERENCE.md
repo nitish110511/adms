@@ -479,6 +479,30 @@ The face is scanned on the device itself (on a MiniTA: User Mgt. > All Users >
 the person > Edit > Face). **Remove** undoes an addition while the person has no
 punches, and sends `DATA DELETE USERINFO PIN=…` to the devices that have them.
 
+**Download for Excel** gives everyone the filters match as CSV: PIN, name, group,
+level and shift, and for information the devices they are on and their last punch.
+**Import** reads the first five of these columns, so a downloaded list can be
+changed in Excel and imported again, or moved to another installation.
+
+**Import** takes an Excel file (`.xlsx`), a CSV file, or rows pasted from a
+spreadsheet. The panel reads them itself (`admin-ui/src/utils/readTable.ts`) and
+sends plain rows to `POST /people/import/check`, which answers with what each row
+would do (`src/people/importPeople.ts`). `POST /people/import` saves that, and
+refuses if the outcome is no longer the one that was shown.
+
+- A row belongs to whoever has its PIN. `0012` and `12` are the same person,
+  unless both exist.
+- An empty cell changes nothing. `No group` and `Not tracked` take someone out of
+  their group or off the shifts. Nobody is removed.
+- A group that doesn't exist yet is made. A shift has to exist, because the list
+  doesn't say its times. Shifts count from the date chosen in the dialog, which
+  can't be in a locked month.
+- A row with a problem says what is wrong and is left out, for example a PIN that
+  is in the list twice.
+- People without a PIN get the next free one if you choose that, or if the list has
+  no PIN column at all.
+- A list can have up to 2,000 people.
+
 ### Managers
 
 An admin user with the role **Manager** (Admin Users > New admin user) sees one
@@ -986,7 +1010,9 @@ Companies/AdminUsers/PendingDevice are never touched). Attendance has its
 rules in `tests/attendance.spec.ts` (night shifts, breaks, missed and repeated
 punches, shift changes) and its API in `tests/attendanceApi.spec.ts`. Corrections
 and requests are in `tests/corrections.spec.ts`, locked months in
-`tests/monthLock.spec.ts`.
+`tests/monthLock.spec.ts`. The import and download of people are in
+`tests/peopleImport.spec.ts`, and reading spreadsheets in
+`tests/readTable.spec.ts`.
 
 ### Security test suite (`tests/security/`)
 

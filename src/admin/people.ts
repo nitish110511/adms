@@ -5,9 +5,19 @@ import { isoDate, shiftOn } from "../attendance/calculate";
 import { loadRules, loadShiftChanges } from "../attendance/data";
 import { lockedBecause } from "../attendance/locked";
 import { zonedWallClockNow } from "../adms/timezone";
-import { comparePins, DirectoryDevice, DirectoryPerson, loadDirectory } from "../people/directory";
+import {
+  comparePins,
+  DirectoryDevice,
+  DirectoryPerson,
+  isUsablePin,
+  LEVEL_LABELS,
+  loadDirectory,
+  nextPin,
+} from "../people/directory";
 import { devicePeople, loadFromDevices, removeFromDevices, sendToDevices, syncStates } from "../people/deviceSync";
+import { MAX_LINES, planImport, saveImport } from "../people/importPeople";
 import { requireAdminAuth } from "../middleware/requireAdminAuth";
+import { toCsv } from "../utils/csv";
 import { dataTableQuerySchema } from "../utils/datatable";
 import { idSchema, invalid, isoDateSchema, managedGroupIds, nameSchema, oneCompany } from "./requests";
 
@@ -15,9 +25,7 @@ import { idSchema, invalid, isoDateSchema, managedGroupIds, nameSchema, oneCompa
 export const peopleRouter = Router();
 export const groupsRouter = Router();
 
-// What every ZKTeco terminal can store. No leading zero: some drop it, and
-// "07" would come back as someone else.
-const newPinSchema = z.string().regex(/^[1-9]\d{0,8}$/, "Use a number of 1 to 9 digits, not starting with 0");
+const newPinSchema = z.string().refine(isUsablePin, "Use a number of 1 to 9 digits, not starting with 0");
 const levelSchema = z.enum(["WORKER", "MANAGER"]);
 const devicesSchema = z.array(idSchema).max(200);
 
@@ -43,55 +51,92 @@ const listQuerySchema = dataTableQuerySchema.extend({
   level: levelSchema.optional(),
 });
 
-function nextPin(people: Iterable<DirectoryPerson>): string | null {
-  let highest = 0;
-  for (const { pin } of people) if (newPinSchema.safeParse(pin).success) highest = Math.max(highest, Number(pin));
-  return highest < 999_999_999 ? String(highest + 1) : null;
+// Whoever the filters match, in PIN order. People are known from several tables
+// at once, so this happens here instead of in the database.
+function matching(
+  people: Map<string, DirectoryPerson>,
+  { groupId, level, search, sortDir }: z.infer<typeof listQuerySchema>
+): DirectoryPerson[] {
+  const term = search?.toLowerCase();
+  return Array.from(people.values())
+    .filter((p) => !level || p.level === level)
+    .filter((p) => !groupId || (p.group?.id ?? "none") === groupId)
+    .filter((p) => !term || [p.pin, p.name, p.group?.name].some((text) => text?.toLowerCase().includes(term)))
+    .sort((a, b) => (sortDir === "desc" ? comparePins(b, a) : comparePins(a, b)));
+}
+
+// The name of everyone's shift today. Null while they aren't tracked.
+async function shiftsToday(companyId: string): Promise<(person: DirectoryPerson) => string | null> {
+  const rules = await loadRules(companyId);
+  const changes = await loadShiftChanges(companyId, rules);
+  return (p) => shiftOn(today(p.timezone), changes.get(p.pin) ?? [], rules.defaultShift)?.name ?? null;
 }
 
 peopleRouter.get("/", async (req, res) => {
   const parsed = listQuerySchema.safeParse(req.query);
   if (!parsed.success) return invalid(res, parsed.error);
-  const { page, pageSize, sortDir, groupId, level } = parsed.data;
+  const { page, pageSize } = parsed.data;
   const companyId = await oneCompany(req, res, parsed.data.companyId);
   if (!companyId) return;
 
   const { devices, people } = await loadDirectory({ companyId });
-  // Known from several tables at once, so filtering, sorting and paging
-  // happen here instead of in the database.
-  const term = parsed.data.search?.toLowerCase();
-  const matching = Array.from(people.values())
-    .filter((p) => !level || p.level === level)
-    .filter((p) => !groupId || (p.group?.id ?? "none") === groupId)
-    .filter((p) => !term || [p.pin, p.name, p.group?.name].some((text) => text?.toLowerCase().includes(term)))
-    .sort((a, b) => (sortDir === "desc" ? comparePins(b, a) : comparePins(a, b)));
-
-  const rules = await loadRules(companyId);
-  const [changes, syncState, listed] = await Promise.all([
-    loadShiftChanges(companyId, rules),
+  const found = matching(people, parsed.data);
+  const [shiftToday, syncState, listed] = await Promise.all([
+    shiftsToday(companyId),
     syncStates(devices.map((d) => d.id)),
     devicePeople(devices),
   ]);
   res.json({
-    people: matching.slice((page - 1) * pageSize, page * pageSize).map((p) => ({
+    people: found.slice((page - 1) * pageSize, page * pageSize).map((p) => ({
       companyId,
       pin: p.pin,
       name: p.name,
       level: p.level,
       group: p.group,
-      // Null while they aren't tracked.
-      shift: shiftOn(today(p.timezone), changes.get(p.pin) ?? [], rules.defaultShift)?.name ?? null,
+      shift: shiftToday(p),
       lastPunch: p.lastPunch,
       devices: devices
         .map((d) => ({ id: d.id, on: p.deviceIds.has(d.id), sync: syncState(d.id, p.pin) }))
         .filter((d) => d.on || d.sync),
     })),
-    total: matching.length,
+    total: found.length,
     page,
     pageSize,
-    nextPin: nextPin(people.values()),
+    nextPin: nextPin(people.keys()),
     devices: devices.map((d) => ({ id: d.id, label: d.label, people: listed.get(d.id) })),
   });
+});
+
+// Everyone the filters match, for Excel. The import below reads the first five
+// columns again, so the headings and values have to fit it.
+peopleRouter.get("/export", async (req, res) => {
+  const parsed = listQuerySchema.safeParse(req.query);
+  if (!parsed.success) return invalid(res, parsed.error);
+  const companyId = await oneCompany(req, res, parsed.data.companyId);
+  if (!companyId) return;
+
+  const [{ devices, people }, shiftToday, { slug }] = await Promise.all([
+    loadDirectory({ companyId }),
+    shiftsToday(companyId),
+    prisma.company.findUniqueOrThrow({ where: { id: companyId }, select: { slug: true } }),
+  ]);
+  const on = (p: DirectoryPerson) => devices.filter((d) => p.deviceIds.has(d.id)).map((d) => d.label);
+  res.attachment(`people-${slug}-${today(devices[0]?.timezone ?? "UTC")}.csv`);
+  res.type("text/csv; charset=utf-8");
+  res.send(
+    toCsv<DirectoryPerson>(
+      [
+        ["PIN", (p) => p.pin],
+        ["Name", (p) => p.name],
+        ["Group", (p) => p.group?.name ?? null],
+        ["Level", (p) => LEVEL_LABELS[p.level]],
+        ["Shift", (p) => shiftToday(p) ?? "Not tracked"],
+        ["On devices", (p) => on(p).join(", ")],
+        ["Last punch", (p) => p.lastPunch && new Date(p.lastPunch).toISOString().slice(0, 16).replace("T", " ")],
+      ],
+      matching(people, parsed.data)
+    )
+  );
 });
 
 // ---- One person ----
@@ -280,6 +325,51 @@ peopleRouter.post("/load", async (req, res) => {
   const devices = await prisma.device.findMany({ where: { companyId }, select: { id: true } });
   await loadFromDevices(devices.map((d) => d.id));
   res.json({ devices: devices.length });
+});
+
+// ---- Many people from a list ----
+
+const cellSchema = z.string().max(200);
+const importSchema = z.object({
+  companyId: idSchema.optional(),
+  lines: z
+    .array(z.object({ pin: cellSchema, name: cellSchema, group: cellSchema, level: cellSchema, shift: cellSchema }))
+    .min(1, "There is nobody in this list")
+    .refine((lines) => lines.length <= MAX_LINES, `Import at most ${MAX_LINES} people at a time`),
+  shiftsFrom: isoDateSchema,
+  freePins: z.boolean(),
+});
+
+// What a list would change, for the admin to look at before anything is saved.
+peopleRouter.post("/import/check", async (req, res) => {
+  const parsed = importSchema.safeParse(req.body);
+  if (!parsed.success) return invalid(res, parsed.error);
+  const { companyId: requested, ...list } = parsed.data;
+  const companyId = await oneCompany(req, res, requested);
+  if (!companyId) return;
+  res.json((await planImport(companyId, list)).plan);
+});
+
+peopleRouter.post("/import", async (req, res) => {
+  const parsed = importSchema.extend({ key: z.string().max(100), deviceIds: devicesSchema }).safeParse(req.body);
+  if (!parsed.success) return invalid(res, parsed.error);
+  const { companyId: requested, key, deviceIds, ...list } = parsed.data;
+  const companyId = await oneCompany(req, res, requested);
+  if (!companyId) return;
+
+  const planned = await planImport(companyId, list);
+  const result =
+    planned.plan.key === key &&
+    (await saveImport(companyId, planned, list.shiftsFrom, deviceIds).catch((err) => {
+      // Someone else added or removed a person, group or shift a moment ago.
+      if (["P2002", "P2003", "P2025"].includes(err?.code)) return false as const;
+      throw err;
+    }));
+  if (!result) {
+    res.status(409).json({ error: "Something has changed since the list was checked. Look at it again." });
+    return;
+  }
+  res.json(result);
 });
 
 // ---- Groups, saved together ----

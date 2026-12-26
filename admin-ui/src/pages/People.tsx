@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CalendarCheck, CalendarClock, Pencil, RefreshCw, UserPlus, Users } from "lucide-react";
+import { CalendarCheck, CalendarClock, Download, Pencil, RefreshCw, Upload, UserPlus, Users } from "lucide-react";
 import { api, ApiError, AttendanceShift, ListedPerson, PeopleList, PersonGroup } from "../api";
 import BulkPeopleDrawer, { BulkAction } from "../components/BulkPeopleDrawer";
 import type { PageCompany } from "../components/CompanyPage";
@@ -8,6 +8,7 @@ import DataTable, { Column } from "../components/DataTable";
 import DayDrawer from "../components/DayDrawer";
 import GroupsDrawer from "../components/GroupsDrawer";
 import IconButton from "../components/IconButton";
+import ImportPeopleDrawer from "../components/ImportPeopleDrawer";
 import PersonDrawer from "../components/PersonDrawer";
 import PersonShiftDrawer from "../components/PersonShiftDrawer";
 import { useDataTable } from "../hooks/useDataTable";
@@ -25,11 +26,13 @@ export default function People({ company }: { company: PageCompany }) {
   const [groups, setGroups] = useState<PersonGroup[]>([]);
   const [shifts, setShifts] = useState<AttendanceShift[]>([]);
   const [message, setMessage] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ListedPerson | "new" | null>(null);
   const [changingShift, setChangingShift] = useState<ListedPerson | null>(null);
   const [correcting, setCorrecting] = useState<ListedPerson | null>(null);
   const [editingGroups, setEditingGroups] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [bulk, setBulk] = useState<BulkAction | null>(null);
   const { selected, toggle, toggleAll, clear } = useSelection();
 
@@ -97,8 +100,9 @@ export default function People({ company }: { company: PageCompany }) {
     }
   }
 
-  function onSaved(text: string | null) {
+  function onSaved(text: string | null, finished: string | null = null) {
     setMessage(text);
+    setDone(finished);
     clear();
     reload();
     api.listGroups(companyId).then((r) => setGroups(r.groups));
@@ -176,6 +180,9 @@ export default function People({ company }: { company: PageCompany }) {
           >
             <RefreshCw size={14} aria-hidden /> Load from device
           </button>
+          <button type="button" className="btn" disabled={!list} onClick={() => setImporting(true)}>
+            <Upload size={14} aria-hidden /> Import
+          </button>
           <button type="button" className="btn btn-primary" disabled={!list} onClick={() => setEditing("new")}>
             <UserPlus size={14} aria-hidden /> Add person
           </button>
@@ -209,6 +216,7 @@ export default function People({ company }: { company: PageCompany }) {
       </div>
 
       {error && <div className="error-banner">{error}</div>}
+      {done && <div className="info-banner">{done}</div>}
       {message && <div className="notice-banner">{message}</div>}
       {unread.length > 0 && (
         <div className="notice-banner">
@@ -248,7 +256,7 @@ export default function People({ company }: { company: PageCompany }) {
           total={table.total}
           onPageChange={table.setPage}
           onPageSizeChange={table.setPageSize}
-          emptyMessage="Nobody here yet. Add someone, or load the people your devices already have."
+          emptyMessage="Nobody here yet. Add someone, import a list, or load the people your devices already have."
           searchValue={table.searchInput}
           onSearchChange={table.setSearchInput}
           searchPlaceholder="Search PIN, name or group…"
@@ -265,6 +273,12 @@ export default function People({ company }: { company: PageCompany }) {
                 Send to device
               </button>
               {!none && <span className="muted">{selected.size} selected</span>}
+              <a
+                className="btn toolbar-end"
+                href={api.peopleExportUrl({ companyId, groupId, level, search: table.searchInput.trim() })}
+              >
+                <Download size={14} aria-hidden /> Download for Excel
+              </a>
             </>
           }
         />
@@ -310,6 +324,9 @@ export default function People({ company }: { company: PageCompany }) {
             reload();
           }}
         />
+      )}
+      {importing && (
+        <ImportPeopleDrawer company={company} devices={devices} onClose={() => setImporting(false)} onSaved={onSaved} />
       )}
       {bulk && (
         <BulkPeopleDrawer

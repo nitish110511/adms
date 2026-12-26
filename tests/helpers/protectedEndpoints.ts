@@ -83,6 +83,9 @@ export const PROTECTED_ENDPOINTS: Endpoint[] = [
   { method: "post", path: "/api/admin/people/shift" },
   { method: "post", path: "/api/admin/people/send" },
   { method: "post", path: "/api/admin/people/load" },
+  { method: "get", path: "/api/admin/people/export" },
+  { method: "post", path: "/api/admin/people/import/check" },
+  { method: "post", path: "/api/admin/people/import" },
   { method: "get", path: "/api/admin/groups" },
   { method: "patch", path: "/api/admin/groups" },
   // webhookTemplates.ts

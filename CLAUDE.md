@@ -186,6 +186,10 @@ reading it all.
   never someone with `Pri` above 0 or unknown, always `Pri=0`, and no control
   characters in a name (a tab would add a field).
 - `/iclock/devicecmd` can carry several answers; a negative `Return` is FAILED.
+- **Import** (2.31.0): `planImport()` says what each row does, and `saveImport()`
+  saves only that plan (`key` is its hash). What the download writes, the import
+  must read back without a change. Files are read in the browser
+  (`admin-ui/src/utils/readTable.ts`, no library), so the server never opens one.
 
 ### Webhooks (`src/webhooks`, run by `worker.ts`)
 - Per-device URL, enabled flag, secret (HMAC `X-Webhook-Signature`), custom

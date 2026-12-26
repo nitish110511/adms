@@ -301,7 +301,19 @@ describe("bulk-action endpoints reject malformed id arrays", () => {
 
 describe("people and groups answer odd input with a 400 or 404, never a 500", () => {
   const person = { pin: "5", name: "Ravi", groupId: null, level: "WORKER", shiftId: null, deviceIds: [] };
+  const line = { pin: "5", name: "Ravi", group: "", level: "", shift: "" };
+  const list = { lines: [line], shiftsFrom: "2026-12-01", freePins: false };
   it.each([
+    ["get", "/people/export?groupId=%00", undefined],
+    ["get", "/people/export?level=BOSS", undefined],
+    ["post", "/people/import/check", {}],
+    ["post", "/people/import/check", { ...list, lines: [] }],
+    ["post", "/people/import/check", { ...list, lines: [{ ...line, pin: 5 }] }],
+    ["post", "/people/import/check", { ...list, lines: [{ ...line, name: "x".repeat(201) }] }],
+    ["post", "/people/import/check", { ...list, shiftsFrom: "0000-01-01" }],
+    ["post", "/people/import/check", { ...list, freePins: "yes" }],
+    ["post", "/people/import", list],
+    ["post", "/people/import", { ...list, key: "x", deviceIds: ["\0"] }],
     ["post", "/people", []],
     ["post", "/people", { ...person, pin: 5 }],
     ["post", "/people", { ...person, name: "Ravi\0" }],

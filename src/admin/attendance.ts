@@ -2,8 +2,9 @@ import { Request, Response, Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db/client";
 import { requireAdminAuth } from "../middleware/requireAdminAuth";
-import { comparePins, loadDirectory } from "../people/directory";
+import { comparePins, LEVEL_LABELS, loadDirectory } from "../people/directory";
 import { clockSchema, idSchema, isoDateSchema, managedGroupIds, nameSchema, oneCompany } from "./requests";
+import { CsvColumns, toCsv } from "../utils/csv";
 import { dataTableQuerySchema, SortDir } from "../utils/datatable";
 import { getOrCreatePlatformSettings } from "../utils/retention";
 import {
@@ -201,16 +202,8 @@ attendanceRouter.get("/", async (req, res) => {
   res.json({ ...common, days: page(days, query), total: days.length });
 });
 
-function csvCell(value: string | number | null): string {
-  let text = value === null ? "" : String(value);
-  // A name typed on a device must not run as a formula in the spreadsheet.
-  if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
 const clock = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString().slice(11, 16));
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const LEVEL_LABELS = { WORKER: "Worker", MANAGER: "Manager" };
 
 function correctionText(c: Correction): string {
   const what =
@@ -220,14 +213,10 @@ function correctionText(c: Correction): string {
   return `${what}: ${c.reason} (${c.by}${c.approvedBy ? `, approved by ${c.approvedBy}` : ""})`;
 }
 
-type Cell = string | number | null;
-// The columns of a download: each heading with its value.
-type Columns<T> = [string, (row: T, companyName: string) => Cell][];
-
-const DAY_COLUMNS: Columns<AttendanceRow> = [
+const dayColumns = (companyName: string): CsvColumns<AttendanceRow> => [
   ["Date", (d) => d.date],
   ["Day", (d) => WEEKDAYS[new Date(d.date).getUTCDay()]],
-  ["Company", (_d, companyName) => companyName],
+  ["Company", () => companyName],
   ["PIN", (d) => d.pin],
   ["Name", (d) => d.name],
   ["Group", (d) => d.group],
@@ -246,8 +235,8 @@ const DAY_COLUMNS: Columns<AttendanceRow> = [
   ["Corrected", (d) => [...d.corrections].reverse().map(correctionText).join("; ")],
 ];
 
-const TOTALS_COLUMNS: Columns<TotalsRow> = [
-  ["Company", (_t, companyName) => companyName],
+const totalsColumns = (companyName: string): CsvColumns<TotalsRow> => [
+  ["Company", () => companyName],
   ["PIN", (t) => t.pin],
   ["Name", (t) => t.name],
   ["Group", (t) => t.group],
@@ -267,15 +256,6 @@ const TOTALS_COLUMNS: Columns<TotalsRow> = [
   ["Corrected days", (t) => t.correctedDays],
 ];
 
-function csv<T>(columns: Columns<T>, rows: T[], companyName: string): string {
-  const lines = [
-    columns.map(([heading]) => heading),
-    ...rows.map((row) => columns.map(([, value]) => value(row, companyName))),
-  ];
-  // The mark at the start tells Excel the names are UTF-8.
-  return `\uFEFF${lines.map((line) => line.map(csvCell).join(",")).join("\r\n")}\r\n`;
-}
-
 // Everything the filters match, for Excel. Same query as the list, without
 // the paging.
 attendanceRouter.get("/export", async (req, res) => {
@@ -288,8 +268,8 @@ attendanceRouter.get("/export", async (req, res) => {
   res.type("text/csv; charset=utf-8");
   res.send(
     query.view === "totals"
-      ? csv(TOTALS_COLUMNS, totalsRows(rows, query.sortBy, query.sortDir), name)
-      : csv(DAY_COLUMNS, dayRows(rows, query), name)
+      ? toCsv(totalsColumns(name), totalsRows(rows, query.sortBy, query.sortDir))
+      : toCsv(dayColumns(name), dayRows(rows, query))
   );
 });
 

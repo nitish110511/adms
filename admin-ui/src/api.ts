@@ -555,6 +555,40 @@ export interface PersonFields {
   deviceIds: string[];
 }
 
+// One row of a list to import. Empty cells change nothing.
+export interface ImportLine {
+  pin: string;
+  name: string;
+  group: string;
+  level: string;
+  shift: string;
+}
+
+export interface ImportList {
+  lines: ImportLine[];
+  // The day from which the shifts in the list count.
+  shiftsFrom: string;
+  // Give people without a PIN the next free one.
+  freePins: boolean;
+}
+
+// What a row would do. With a problem, it is left out.
+export interface PlannedLine {
+  pin: string | null;
+  name: string | null;
+  isNew: boolean;
+  changes: { field: "name" | "group" | "level" | "shift"; from: string | null; to: string | null }[];
+  problems: string[];
+}
+
+export interface ImportCheck {
+  // In the order of the rows that were sent.
+  lines: PlannedLine[];
+  newGroups: string[];
+  // Has to come back with the import, which saves exactly this and nothing else.
+  key: string;
+}
+
 export const api = {
   login: (email: string, password: string) => post<{ user: AdminUserSummary }>("/auth/login", { email, password }),
   // Public - no session required.
@@ -756,6 +790,17 @@ export const api = {
   sendPeople: (companyId: string, pins: string[], deviceIds: string[]) =>
     post<{ sent: SendResult }>("/people/send", { companyId, pins, deviceIds }),
   loadPeople: (companyId: string) => post<{ devices: number }>("/people/load", { companyId }),
+  peopleExportUrl: (params: { companyId: string; groupId?: string; level?: string; search?: string }) =>
+    `${BASE}/people/export${buildQuery(params)}`,
+  checkImport: (companyId: string, list: ImportList) =>
+    post<ImportCheck>("/people/import/check", { companyId, ...list }),
+  importPeople: (companyId: string, list: ImportList, key: string, deviceIds: string[]) =>
+    post<{ added: number; changed: number; sent: SendResult }>("/people/import", {
+      companyId,
+      ...list,
+      key,
+      deviceIds,
+    }),
   listGroups: (companyId: string) => get<{ groups: PersonGroup[] }>(`/groups${buildQuery({ companyId })}`),
   saveGroups: (companyId: string, groups: { id: string | null; name: string }[]) =>
     patch<{ groups: PersonGroup[] }>("/groups", { companyId, groups }),

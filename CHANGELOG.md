@@ -12,6 +12,22 @@ backward-compatible features, PATCH for backward-compatible fixes.
 > **2.3.0** onward, every change that lands gets its own version bump and
 > its own entry here, in the same commit as the change itself.
 
+## [2.31.0] - 2026-12-26
+
+### Added
+
+- **Importing people from Excel.** **Import** on the People page adds and updates
+  people from an Excel file (.xlsx), a CSV file, or rows pasted from a
+  spreadsheet: PIN, name, group, level and shift. It knows the usual column names,
+  and other columns can be chosen.
+- Before anything is saved, it shows what every row would do. Rows with a problem
+  say what is wrong and are left out. Empty cells change nothing, groups that
+  don't exist yet are made, and nobody is removed.
+- People without a PIN can get the next free ones. New people and new names can be
+  sent to the devices with the import.
+- **Download for Excel** on the People page has everyone the filters match, in the
+  columns that the import reads.
+
 ## [2.30.0] - 2026-12-25
 
 ### Added
